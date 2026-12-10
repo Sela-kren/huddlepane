@@ -13,6 +13,7 @@ export interface Keybinding {
 export const KEYBINDINGS: readonly Keybinding[] = [
   { id: 'session.new', title: 'New session', other: 'Ctrl+Shift+N', mac: 'Cmd+Shift+N' },
   { id: 'shell.new', title: 'New shell', other: 'Ctrl+Shift+T', mac: 'Cmd+Shift+T' },
+  { id: 'account.add', title: 'Add account', other: 'Ctrl+Shift+A', mac: 'Cmd+Shift+A' },
   { id: 'pane.splitRight', title: 'Split right', other: 'Ctrl+\\', mac: 'Cmd+\\' },
   { id: 'pane.splitDown', title: 'Split down', other: 'Ctrl+Shift+\\', mac: 'Cmd+Shift+\\' },
   { id: 'tab.close', title: 'Close tab', other: 'Ctrl+W', mac: 'Cmd+W' },

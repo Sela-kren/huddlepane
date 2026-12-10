@@ -31,11 +31,11 @@ function sep(path: string): string {
 function errorHelp(e: AppError, agent: string | null): string | null {
   switch (e.code) {
     case 'agent_not_on_path':
-      return `Install ${agent ?? 'the agent'} and make sure it is on your PATH, then try again. You can also enter a full path in "Command override".`;
+      return `Or enter the full path of ${agent ?? 'the program'} in "Command override".`;
     case 'not_a_git_repo':
       return 'Worktrees need a git repository. Pick a folder inside a repository, or turn off "Create a git worktree".';
     case 'session_name_clash':
-      return 'Choose a different session name, or leave it empty to get a generated one.';
+      return 'Or leave the name empty to get a generated one.';
     case 'tmux_not_installed':
       return 'Install tmux, or switch the backend to "native" or "auto" in Settings.';
     case 'host_unavailable':

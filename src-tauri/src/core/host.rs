@@ -1191,12 +1191,36 @@ impl HostThread {
     }
 }
 
+/// Make Ctrl+C work in the sessions' programs.
+///
+/// The host is started with `CREATE_NEW_PROCESS_GROUP`, which marks it as
+/// ignoring Ctrl+C, and that mark is inherited by every process it creates:
+/// the shells and agents in its ConPTYs then ignored the Ctrl+C that ConPTY
+/// raises when the user presses Ctrl+C, so a running command could not be
+/// interrupted. Clearing the mark here (it needs no console) gives children
+/// normal Ctrl+C handling again.
+fn enable_ctrl_c_for_children() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+        // SAFETY: a null handler with FALSE only clears this process's
+        // "ignore Ctrl+C" flag; no callback is registered.
+        if unsafe { SetConsoleCtrlHandler(None, 0) } == 0 {
+            tracing::warn!(
+                "could not re-enable Ctrl+C handling: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
 /// Entry point of `agentdeck --host`. Blocks until the host shuts down.
 ///
 /// Single instance: if another host holds `host.lock`, this returns `Ok`
 /// immediately and the caller keeps using the running one.
 pub fn run_host(paths: &AppPaths) -> AppResult<()> {
     paths.ensure()?;
+    enable_ctrl_c_for_children();
     let lock_file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

@@ -82,6 +82,15 @@ pub fn run() {
     #[cfg(unix)]
     crate::core::launch::import_login_shell_path();
     let app = tauri::Builder::default()
+        // First: a second `agentdeck` (GUI) focuses this window and exits
+        // before it creates a Core, so it never starts or talks to a host.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {

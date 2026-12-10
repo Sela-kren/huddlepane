@@ -350,7 +350,11 @@ class TermEntry {
    * the new process.
    */
   restarted(): void {
-    if (this.disposed || this.ui().phase === 'new') return;
+    // 'attaching': the session-status event of the restart (which the
+    // backend emits before the restart command returns) already started an
+    // attachment to the new process.
+    const phase = this.ui().phase;
+    if (this.disposed || phase === 'new' || phase === 'attaching') return;
     this.attachSeq++;
     const old = this.attachment;
     this.attachment = null;
