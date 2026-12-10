@@ -2,7 +2,10 @@
 
 Tabbed, split-pane terminals for running several coding agents side by side.
 
-![AgentDeck: two Claude Code accounts and a shell in split panes](docs/screenshot-dark.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
+  <img alt="AgentDeck: two Claude Code accounts and two shells in split panes" src="docs/screenshot-dark.png">
+</picture>
 
 > **Status:** early development (Milestone 1). Expect breaking changes.
 
@@ -41,9 +44,9 @@ The Windows installer bundles the WebView2 bootstrapper, so it works on a clean 
 2. The installer is not signed yet, so Microsoft Defender SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
 3. It installs for your user only, into `%LOCALAPPDATA%\AgentDeck`, without asking for admin rights, and adds AgentDeck to the Start Menu.
 
-Upgrading: Setup has to stop AgentDeck's background session host, because the host keeps the program file in use. **Installing an update (or uninstalling) ends all running sessions**: the shells and agents in them are closed. Setup asks first. Your accounts, layout and settings stay.
+Upgrading: Setup has to stop AgentDeck's background session host, because the host keeps the program file in use. **Installing an update (or uninstalling) ends all running sessions**: the shells and agents in them are closed. Setup asks first. Your accounts, layout and settings stay. If you set `AGENTDECK_HOME`, set it for Setup too (a user environment variable does this), so Setup finds the host of that folder.
 
-Uninstall from Settings > Apps > Installed apps. Your data in `%USERPROFILE%\.agentdeck` (accounts, their agent logins, settings, layout) is left in place; delete that folder yourself if you want it gone.
+Uninstall from Settings > Apps > Installed apps. Your data in `%USERPROFILE%\.agentdeck` (accounts, their agent logins, settings, layout) is left in place; delete that folder yourself if you want it gone. The uninstaller's "Delete the application data" option only removes the window's web cache (`%LOCALAPPDATA%\dev.agentdeck.desktop`).
 
 You still need the agents themselves (for example `npm install -g @anthropic-ai/claude-code`). AgentDeck shows which agents it found on your PATH.
 
