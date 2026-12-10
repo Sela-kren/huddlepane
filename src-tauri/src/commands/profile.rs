@@ -1,11 +1,11 @@
 use crate::core::error::AppError;
 use crate::core::profile::{AgentKind, Profile};
 
-use super::CoreState;
+use super::{CoreState, blocking};
 
 #[tauri::command]
 pub async fn profiles_list(core: CoreState<'_>) -> Result<Vec<Profile>, AppError> {
-    core.profiles_list()
+    blocking(&core, |c| c.profiles_list()).await
 }
 
 #[tauri::command]
@@ -15,7 +15,7 @@ pub async fn profile_add(
     agent: AgentKind,
     color: String,
 ) -> Result<Profile, AppError> {
-    core.profile_add(&name, agent, &color)
+    blocking(&core, move |c| c.profile_add(&name, agent, &color)).await
 }
 
 #[tauri::command]
@@ -24,10 +24,10 @@ pub async fn profile_rename(
     name: String,
     new_name: String,
 ) -> Result<Profile, AppError> {
-    core.profile_rename(&name, &new_name)
+    blocking(&core, move |c| c.profile_rename(&name, &new_name)).await
 }
 
 #[tauri::command]
 pub async fn profile_delete(core: CoreState<'_>, name: String) -> Result<(), AppError> {
-    core.profile_delete(&name)
+    blocking(&core, move |c| c.profile_delete(&name)).await
 }

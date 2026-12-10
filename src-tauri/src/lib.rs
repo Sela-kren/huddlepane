@@ -13,9 +13,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 
 use crate::core::config::AppPaths;
-use crate::core::runner::SystemRunner;
 use crate::core::session::{PtyExitEvent, SessionStatusEvent, events};
-use crate::core::{Core, EventSink};
+use crate::core::{Core, CoreConfig, EventSink};
 
 /// [`EventSink`] backed by Tauri's global event bus.
 struct TauriEvents(AppHandle);
@@ -50,21 +49,58 @@ fn init_tracing() {
         .try_init();
 }
 
+/// Log to `<data root>/logs/host.log` (the host has no console). The file
+/// is truncated when it grows past 5 MB.
+fn init_host_logging(paths: &AppPaths) {
+    use tracing_subscriber::EnvFilter;
+    let _ = std::fs::create_dir_all(paths.logs_dir());
+    let file_path = paths.logs_dir().join("host.log");
+    let too_big = std::fs::metadata(&file_path).is_ok_and(|m| m.len() > 5 * 1024 * 1024);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(!too_big)
+        .write(true)
+        .truncate(too_big)
+        .open(&file_path);
+    let filter =
+        EnvFilter::try_from_env("AGENTDECK_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    match file {
+        Ok(file) => {
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file))
+                .try_init();
+        }
+        Err(_) => init_tracing(),
+    }
+}
+
 /// Start the GUI.
 pub fn run() {
     init_tracing();
-    tauri::Builder::default()
+    #[cfg(unix)]
+    crate::core::launch::import_login_shell_path();
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let paths = AppPaths::resolve()?;
             let core = Core::new(
-                paths,
-                Arc::new(SystemRunner),
+                CoreConfig::production(paths),
                 Arc::new(TauriEvents(app.handle().clone())),
-            );
+            )?;
+            core.start_background();
             tauri::Manager::manage(app, core);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing a window detaches its terminals; sessions keep running.
+            if let tauri::WindowEvent::Destroyed = event
+                && let Some(core) = tauri::Manager::try_state::<Core>(window)
+            {
+                core.detach_all();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::profile::profiles_list,
@@ -90,15 +126,30 @@ pub fn run() {
             commands::system::open_folder,
             commands::system::pick_folder,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running AgentDeck");
+        .build(tauri::generate_context!())
+        .expect("error while building AgentDeck");
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event
+            && let Some(core) = tauri::Manager::try_state::<Core>(handle)
+        {
+            core.detach_all();
+            core.stop_background();
+        }
+    });
 }
 
 /// `agentdeck --host`. Returns the process exit code.
 pub fn run_host_cli() -> i32 {
-    init_tracing();
-    let result = AppPaths::resolve().and_then(|paths| crate::core::host::run_host(&paths));
-    match result {
+    let paths = match AppPaths::resolve() {
+        Ok(p) => p,
+        Err(err) => {
+            init_tracing();
+            tracing::error!("host: {err}");
+            return 1;
+        }
+    };
+    init_host_logging(&paths);
+    match crate::core::host::run_host(&paths) {
         Ok(()) => 0,
         Err(err) => {
             tracing::error!("host: {err}");
@@ -109,22 +160,25 @@ pub fn run_host_cli() -> i32 {
 
 /// `agentdeck hook <event>`. Returns the process exit code.
 ///
-/// Always returns 0 unless the event name is unknown, so a hook problem never
-/// interrupts the agent. Errors go to stderr.
+/// Always 0, and never writes to stdout: Claude Code treats exit code 2 as
+/// "block this action" and adds the stdout of some hooks to the model
+/// context. Problems are reported on stderr only when `AGENTDECK_LOG` is
+/// set.
 pub fn run_hook_cli(event: Option<&str>) -> i32 {
+    let verbose = std::env::var_os("AGENTDECK_LOG").is_some();
     let Some(event) = event else {
-        eprintln!("usage: agentdeck hook <stop|notification|user-prompt-submit|...>");
-        return 2;
+        if verbose {
+            eprintln!("usage: agentdeck hook <stop|notification|user-prompt-submit|...>");
+        }
+        return 0;
     };
-    if crate::core::hook::HookEvent::parse(event).is_none() {
-        eprintln!("agentdeck hook: unknown event \"{event}\"");
-        return 2;
-    }
     let session = std::env::var(crate::core::hook::SESSION_ENV).ok();
     let mut stdin = std::io::stdin().lock();
     let result = AppPaths::resolve()
         .and_then(|paths| crate::core::hook::run_hook(&paths, event, &mut stdin, session));
-    if let Err(err) = result {
+    if let Err(err) = result
+        && verbose
+    {
         eprintln!("agentdeck hook: {err}");
     }
     0

@@ -4,8 +4,9 @@
 //! `~/.agentdeck/profiles/<name>/`. Launching a Claude session for a profile
 //! sets `CLAUDE_CONFIG_DIR=<config dir>`; the user runs `/login` once per
 //! profile. AgentDeck never reads, copies or logs anything inside the config
-//! dir. AgentDeck's own metadata is stored next to it in
-//! `agentdeck-profile.toml` (name, agent, color only).
+//! dir except Claude's `settings.json` (to merge its status hooks).
+//! AgentDeck's own metadata lives outside the dir, in
+//! `~/.agentdeck/profiles.json` (name, agent, color only).
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -14,9 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::config::AppPaths;
 use super::error::{AppError, AppResult, ErrorCode};
-
-/// File holding AgentDeck's own metadata inside a profile dir.
-pub const PROFILE_META_FILE: &str = "agentdeck-profile.toml";
+use super::fsutil;
 
 /// Which coding agent a profile launches.
 ///
@@ -85,89 +84,207 @@ pub fn validate_name(name: &str) -> AppResult<()> {
     }
 }
 
-/// Profile persistence. The scaffold keeps profiles in memory; the backend
-/// implementation should read/write `profiles/<name>/agentdeck-profile.toml`.
+/// One entry of `profiles.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileMeta {
+    name: String,
+    agent: AgentKind,
+    color: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ProfilesFile {
+    version: u32,
+    profiles: Vec<ProfileMeta>,
+}
+
+/// Profile persistence: `profiles.json` plus one config dir per profile.
+///
+/// - `add` creates `profiles/<name>/` (empty) and records the metadata.
+/// - `rename` moves the dir. The caller must refuse while live sessions use
+///   the profile, because their env still points at the old dir.
+/// - `delete` moves the dir to `trash/` instead of deleting it, so the
+///   agent's login and history are never destroyed by a misclick.
 #[derive(Debug)]
 pub struct ProfileStore {
     paths: AppPaths,
-    profiles: Mutex<Vec<Profile>>,
+    profiles: Mutex<Vec<ProfileMeta>>,
 }
 
 impl ProfileStore {
-    pub fn new(paths: AppPaths) -> Self {
-        Self {
+    /// Load `profiles.json` (missing file = no profiles). A corrupt file is
+    /// an error rather than silently treated as empty, so it is never
+    /// overwritten by the next save.
+    pub fn load(paths: AppPaths) -> AppResult<Self> {
+        let file: Option<ProfilesFile> = fsutil::read_json(&paths.profiles_file())?;
+        Ok(Self {
+            profiles: Mutex::new(file.map(|f| f.profiles).unwrap_or_default()),
             paths,
-            profiles: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn to_profile(&self, meta: &ProfileMeta) -> Profile {
+        Profile {
+            name: meta.name.clone(),
+            agent: meta.agent.clone(),
+            color: meta.color.clone(),
+            config_dir: self
+                .paths
+                .profile_dir(&meta.name)
+                .to_string_lossy()
+                .into_owned(),
         }
     }
 
+    fn save(&self, profiles: &[ProfileMeta]) -> AppResult<()> {
+        fsutil::write_json(
+            &self.paths.profiles_file(),
+            &ProfilesFile {
+                version: 1,
+                profiles: profiles.to_vec(),
+            },
+        )
+    }
+
     pub fn list(&self) -> AppResult<Vec<Profile>> {
-        Ok(self.lock().clone())
+        Ok(self.lock().iter().map(|m| self.to_profile(m)).collect())
     }
 
     pub fn get(&self, name: &str) -> AppResult<Profile> {
         self.lock()
             .iter()
             .find(|p| p.name == name)
-            .cloned()
+            .map(|m| self.to_profile(m))
             .ok_or_else(|| AppError::profile_not_found(name))
     }
 
-    /// Add a profile. Scaffold: in memory only, does not create the dir.
+    fn exists_err(name: &str) -> AppError {
+        AppError::new(
+            ErrorCode::ProfileExists,
+            format!("A profile named \"{name}\" already exists. Pick another name."),
+        )
+    }
+
+    /// Profile names are compared case-insensitively because they are also
+    /// directory names, and Windows and macOS file systems are
+    /// case-insensitive.
+    fn taken(profiles: &[ProfileMeta], name: &str) -> bool {
+        profiles.iter().any(|p| p.name.eq_ignore_ascii_case(name))
+    }
+
     pub fn add(&self, name: &str, agent: AgentKind, color: &str) -> AppResult<Profile> {
         validate_name(name)?;
-        let mut profiles = self.lock();
-        if profiles.iter().any(|p| p.name == name) {
+        if let AgentKind::Custom { command } = &agent
+            && command.trim().is_empty()
+        {
             return Err(AppError::new(
-                ErrorCode::ProfileExists,
-                format!("A profile named \"{name}\" already exists. Pick another name."),
+                ErrorCode::InvalidName,
+                "A custom agent needs a command to run.",
             ));
         }
-        let profile = Profile {
+        let mut profiles = self.lock();
+        if Self::taken(&profiles, name) {
+            return Err(Self::exists_err(name));
+        }
+        std::fs::create_dir_all(self.paths.profile_dir(name))?;
+        let meta = ProfileMeta {
             name: name.to_string(),
             agent,
             color: color.to_string(),
-            config_dir: self.paths.profile_dir(name).to_string_lossy().into_owned(),
         };
-        profiles.push(profile.clone());
-        Ok(profile)
+        let mut next = profiles.clone();
+        next.push(meta.clone());
+        self.save(&next)?;
+        *profiles = next;
+        Ok(self.to_profile(&meta))
     }
 
-    /// Rename a profile. Scaffold: in memory only, does not move the dir.
+    /// Rename a profile and move its config dir.
     pub fn rename(&self, name: &str, new_name: &str) -> AppResult<Profile> {
         validate_name(new_name)?;
         let mut profiles = self.lock();
-        if profiles.iter().any(|p| p.name == new_name) {
+        let idx = profiles
+            .iter()
+            .position(|p| p.name == name)
+            .ok_or_else(|| AppError::profile_not_found(name))?;
+        if name == new_name {
+            return Ok(self.to_profile(&profiles[idx]));
+        }
+        let others: Vec<ProfileMeta> = profiles
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != idx)
+            .map(|(_, p)| p.clone())
+            .collect();
+        if Self::taken(&others, new_name) {
+            return Err(Self::exists_err(new_name));
+        }
+        let from = self.paths.profile_dir(name);
+        let to = self.paths.profile_dir(new_name);
+        let case_only = name.eq_ignore_ascii_case(new_name);
+        if to.exists() && !case_only {
             return Err(AppError::new(
                 ErrorCode::ProfileExists,
-                format!("A profile named \"{new_name}\" already exists. Pick another name."),
+                format!(
+                    "The folder {} already exists. Move it away or pick another name.",
+                    to.display()
+                ),
             ));
         }
-        let profile = profiles
-            .iter_mut()
-            .find(|p| p.name == name)
-            .ok_or_else(|| AppError::profile_not_found(name))?;
-        profile.name = new_name.to_string();
-        profile.config_dir = self
-            .paths
-            .profile_dir(new_name)
-            .to_string_lossy()
-            .into_owned();
-        Ok(profile.clone())
-    }
-
-    /// Delete a profile. Scaffold: in memory only, does not touch the dir.
-    pub fn delete(&self, name: &str) -> AppResult<()> {
-        let mut profiles = self.lock();
-        let before = profiles.len();
-        profiles.retain(|p| p.name != name);
-        if profiles.len() == before {
-            return Err(AppError::profile_not_found(name));
+        if from.exists() {
+            std::fs::rename(&from, &to).map_err(|e| {
+                AppError::io(format!(
+                    "Could not rename the profile folder: {e}. Close any program using files in {} and try again.",
+                    from.display()
+                ))
+            })?;
+        } else {
+            std::fs::create_dir_all(&to)?;
         }
-        Ok(())
+        let mut next = profiles.clone();
+        next[idx].name = new_name.to_string();
+        if let Err(err) = self.save(&next) {
+            let _ = std::fs::rename(&to, &from);
+            return Err(err);
+        }
+        *profiles = next;
+        Ok(self.to_profile(&profiles[idx]))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Profile>> {
+    /// Delete a profile. Its config dir is moved to `trash/` (never deleted).
+    /// Returns the trash path when a dir was moved.
+    pub fn delete(&self, name: &str) -> AppResult<Option<std::path::PathBuf>> {
+        let mut profiles = self.lock();
+        let idx = profiles
+            .iter()
+            .position(|p| p.name == name)
+            .ok_or_else(|| AppError::profile_not_found(name))?;
+        let dir = self.paths.profile_dir(name);
+        let mut trashed = None;
+        if dir.exists() {
+            let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+            let dest = self
+                .paths
+                .trash_dir()
+                .join(format!("profile-{name}-{stamp}"));
+            std::fs::create_dir_all(self.paths.trash_dir())?;
+            std::fs::rename(&dir, &dest).map_err(|e| {
+                AppError::io(format!(
+                    "Could not move the profile folder to the trash: {e}. Close any program using files in {} and try again.",
+                    dir.display()
+                ))
+            })?;
+            trashed = Some(dest);
+        }
+        let mut next = profiles.clone();
+        next.remove(idx);
+        self.save(&next)?;
+        *profiles = next;
+        Ok(trashed)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<ProfileMeta>> {
         self.profiles.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -224,16 +341,52 @@ mod tests {
     }
 
     #[test]
-    fn store_add_rename_delete() {
-        let store = ProfileStore::new(AppPaths::at("/tmp/agentdeck-test"));
-        store.add("a", AgentKind::Claude, "#000").unwrap();
+    fn store_add_rename_delete_persists() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let paths = AppPaths::at(tmp.path());
+        let store = ProfileStore::load(paths.clone()).unwrap();
+        let p = store.add("a", AgentKind::Claude, "#000").unwrap();
+        assert!(Path::new(&p.config_dir).is_dir());
         assert_eq!(
-            store.add("a", AgentKind::Codex, "#000").unwrap_err().code,
+            store.add("A", AgentKind::Codex, "#000").unwrap_err().code,
             ErrorCode::ProfileExists
         );
+        assert_eq!(
+            store
+                .add("bad name", AgentKind::Codex, "#000")
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidName
+        );
+        // A marker file stands in for the agent's own files; it must move.
+        std::fs::write(paths.profile_dir("a").join("marker"), b"x").unwrap();
         let p = store.rename("a", "b").unwrap();
         assert_eq!(p.name, "b");
-        store.delete("b").unwrap();
+        assert!(paths.profile_dir("b").join("marker").is_file());
+        assert!(!paths.profile_dir("a").exists());
+
+        // Reload from disk.
+        let store = ProfileStore::load(paths.clone()).unwrap();
+        assert_eq!(store.get("b").unwrap().agent, AgentKind::Claude);
+        assert_eq!(store.get("a").unwrap_err().code, ErrorCode::ProfileNotFound);
+
+        let trashed = store.delete("b").unwrap().unwrap();
+        assert!(trashed.join("marker").is_file(), "dir moved to trash");
         assert!(store.list().unwrap().is_empty());
+        assert!(
+            ProfileStore::load(paths)
+                .unwrap()
+                .list()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn corrupt_profiles_file_is_an_error() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let paths = AppPaths::at(tmp.path());
+        std::fs::write(paths.profiles_file(), b"{not json").unwrap();
+        assert!(ProfileStore::load(paths).is_err());
     }
 }

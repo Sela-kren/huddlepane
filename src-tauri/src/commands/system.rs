@@ -8,21 +8,27 @@ use crate::core::EnvInfo;
 use crate::core::error::{AppError, ErrorCode};
 use crate::core::worktree::GitInfo;
 
-use super::CoreState;
+use super::{CoreState, blocking};
 
 #[tauri::command]
 pub async fn env_check(core: CoreState<'_>) -> Result<EnvInfo, AppError> {
-    core.env_check()
+    blocking(&core, |c| c.env_check()).await
 }
 
 #[tauri::command]
 pub async fn git_info(core: CoreState<'_>, path: String) -> Result<GitInfo, AppError> {
-    core.git_info(&PathBuf::from(path))
+    blocking(&core, move |c| c.git_info(&PathBuf::from(path))).await
 }
 
 /// Open a folder in the OS file manager.
 #[tauri::command]
 pub async fn open_folder(app: AppHandle, path: String) -> Result<(), AppError> {
+    if !std::path::Path::new(&path).is_dir() {
+        return Err(AppError::new(
+            ErrorCode::Io,
+            format!("The folder {path} does not exist."),
+        ));
+    }
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|e| AppError::new(ErrorCode::Io, format!("Could not open the folder: {e}.")))

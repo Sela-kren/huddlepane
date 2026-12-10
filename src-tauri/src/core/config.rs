@@ -8,16 +8,19 @@
 //!   config.toml            Settings (this module)
 //!   layout.json            Opaque layout blob saved by the frontend
 //!   sessions.json          Session metadata (id, name, profile, cwd, ...)
+//!   profiles.json          Profile metadata (name, agent, color)
 //!   host.json              Native host discovery: { port, token, pid }
+//!   host.lock              Held by the running native host (single instance)
 //!   profiles/<name>/       Per-profile agent config dir (CLAUDE_CONFIG_DIR)
-//!   profiles/<name>/agentdeck-profile.toml   AgentDeck's own profile metadata
 //!   status/<session>.json  Written by `agentdeck hook`, watched by the GUI
-//!   logs/                  tracing output
+//!   trash/                 Config dirs of deleted profiles (never destroyed)
+//!   logs/                  tracing output (host.log)
 //! ```
 //!
 //! The app never reads, copies or logs the agent's own files inside a
-//! profile dir (credentials live there). It only creates the dir and points
-//! the agent at it through an env var.
+//! profile dir (credentials live there). It only creates the dir, points
+//! the agent at it through an env var and, for Claude profiles, merges its
+//! status hooks into `settings.json` (the only file it ever opens there).
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +64,15 @@ impl AppPaths {
     }
     pub fn host_file(&self) -> PathBuf {
         self.root.join("host.json")
+    }
+    pub fn host_lock_file(&self) -> PathBuf {
+        self.root.join("host.lock")
+    }
+    pub fn profiles_file(&self) -> PathBuf {
+        self.root.join("profiles.json")
+    }
+    pub fn trash_dir(&self) -> PathBuf {
+        self.root.join("trash")
     }
     pub fn profiles_dir(&self) -> PathBuf {
         self.root.join("profiles")
@@ -149,13 +161,9 @@ impl Settings {
         }
     }
 
-    /// Write settings to `path` as TOML.
+    /// Write settings to `path` as TOML, atomically.
     pub fn save(&self, path: &Path) -> AppResult<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, toml::to_string_pretty(self)?)?;
-        Ok(())
+        super::fsutil::write_atomic(path, toml::to_string_pretty(self)?.as_bytes())
     }
 }
 
@@ -182,6 +190,24 @@ mod tests {
         let text = toml::to_string_pretty(&s).unwrap();
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(s, back);
+    }
+
+    #[test]
+    fn settings_file_roundtrip_and_partial() {
+        let dir = crate::core::testutil::TempDir::new();
+        let file = dir.path().join("config.toml");
+        assert_eq!(Settings::load(&file).unwrap(), Settings::default());
+        let s = Settings {
+            font_size: 17,
+            theme: Theme::Light,
+            ..Settings::default()
+        };
+        s.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).unwrap(), s);
+        std::fs::write(&file, "fontSize = 20\nunknownKey = 1\n").unwrap();
+        let partial = Settings::load(&file).unwrap();
+        assert_eq!(partial.font_size, 20);
+        assert_eq!(partial.scrollback, Settings::default().scrollback);
     }
 
     #[test]

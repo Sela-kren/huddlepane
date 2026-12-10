@@ -1,11 +1,11 @@
 use crate::core::error::AppError;
 use crate::core::session::{CreateSessionRequest, Session};
 
-use super::CoreState;
+use super::{CoreState, blocking};
 
 #[tauri::command]
 pub async fn sessions_list(core: CoreState<'_>) -> Result<Vec<Session>, AppError> {
-    core.sessions_list()
+    blocking(&core, |c| c.sessions_list()).await
 }
 
 #[tauri::command]
@@ -17,23 +17,24 @@ pub async fn session_create(
     command: Option<String>,
     worktree: bool,
 ) -> Result<Session, AppError> {
-    core.session_create(CreateSessionRequest {
+    let req = CreateSessionRequest {
         name,
         profile,
         cwd,
         command,
         worktree,
-    })
+    };
+    blocking(&core, move |c| c.session_create(req)).await
 }
 
 #[tauri::command]
 pub async fn session_stop(core: CoreState<'_>, id: String) -> Result<(), AppError> {
-    core.session_stop(&id)
+    blocking(&core, move |c| c.session_stop(&id)).await
 }
 
 #[tauri::command]
 pub async fn session_restart(core: CoreState<'_>, id: String) -> Result<Session, AppError> {
-    core.session_restart(&id)
+    blocking(&core, move |c| c.session_restart(&id)).await
 }
 
 #[tauri::command]
@@ -42,10 +43,10 @@ pub async fn session_rename(
     id: String,
     name: String,
 ) -> Result<Session, AppError> {
-    core.session_rename(&id, &name)
+    blocking(&core, move |c| c.session_rename(&id, &name)).await
 }
 
 #[tauri::command]
 pub async fn session_remove(core: CoreState<'_>, id: String) -> Result<(), AppError> {
-    core.session_remove(&id)
+    blocking(&core, move |c| c.session_remove(&id)).await
 }

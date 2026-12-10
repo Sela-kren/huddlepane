@@ -25,6 +25,8 @@ pub enum ErrorCode {
     ProfileExists,
     /// No profile with that name.
     ProfileNotFound,
+    /// The profile cannot be renamed or deleted while sessions use it.
+    ProfileInUse,
     /// No session with that id.
     SessionNotFound,
     /// A profile or session name failed validation.
@@ -50,6 +52,7 @@ impl ErrorCode {
             Self::NotAGitRepo => "not_a_git_repo",
             Self::ProfileExists => "profile_exists",
             Self::ProfileNotFound => "profile_not_found",
+            Self::ProfileInUse => "profile_in_use",
             Self::SessionNotFound => "session_not_found",
             Self::InvalidName => "invalid_name",
             Self::HostUnavailable => "host_unavailable",
@@ -104,6 +107,14 @@ impl AppError {
             ErrorCode::ProfileNotFound,
             format!("There is no profile named \"{name}\". Create it first from the sidebar."),
         )
+    }
+
+    pub fn io(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Io, message)
+    }
+
+    pub fn host_unavailable(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::HostUnavailable, message)
     }
 
     pub fn session_not_found(id: &str) -> Self {
@@ -172,6 +183,7 @@ mod tests {
             ErrorCode::NotAGitRepo,
             ErrorCode::ProfileExists,
             ErrorCode::ProfileNotFound,
+            ErrorCode::ProfileInUse,
             ErrorCode::SessionNotFound,
             ErrorCode::InvalidName,
             ErrorCode::HostUnavailable,
