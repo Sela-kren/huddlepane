@@ -316,6 +316,14 @@ kbd {
   text-overflow: ellipsis;
   color: var(--fg);
 }
+.sidebar-title [role='toolbar'] {
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.sidebar:hover .sidebar-title [role='toolbar'],
+.sidebar:focus-within .sidebar-title [role='toolbar'] {
+  opacity: 1;
+}
 .sidebar-body {
   flex: 1;
   min-height: 0;
@@ -446,13 +454,11 @@ kbd {
   margin-left: 4px;
 }
 .tree-row:hover .row-actions,
-.tree-row:focus-within .row-actions,
-.tree-row.selected .row-actions {
+.tree-row:focus-within .row-actions {
   display: flex;
 }
 .tree-row:hover .row-trailing,
-.tree-row:focus-within .row-trailing,
-.tree-row.selected .row-trailing {
+.tree-row:focus-within .row-trailing {
   display: none;
 }
 .tree-row .row-actions .icon-btn {
@@ -733,6 +739,8 @@ kbd {
 .tab .tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
+  flex: 0 0 auto;
+  max-width: 180px;
 }
 .tab .tab-desc {
   font-size: 0.9em;
@@ -740,6 +748,7 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
+  min-width: 0;
 }
 .tab .tab-icon {
   position: relative;

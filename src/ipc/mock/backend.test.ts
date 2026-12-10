@@ -41,6 +41,18 @@ describe('mock backend', () => {
     expect(new Set(sessions.map((s) => s.status)).size).toBeGreaterThan(2);
   });
 
+  it('refuses to rename or delete an account with running sessions', async () => {
+    const b = fresh();
+    expect((await rejects(b.handle('profile_delete', { name: 'work' }))).code).toBe(
+      'profile_in_use',
+    );
+    expect((await rejects(b.handle('profile_rename', { name: 'work', newName: 'job' }))).code).toBe(
+      'profile_in_use',
+    );
+    // codex-lab only has a stopped session, so it can go.
+    await b.handle('profile_delete', { name: 'codex-lab' });
+  });
+
   it('validates profile names and duplicates', async () => {
     const b = fresh();
     expect(

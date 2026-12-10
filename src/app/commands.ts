@@ -266,15 +266,21 @@ export async function splitSession(sessionId: string, edge: Edge): Promise<void>
 export function confirmDeleteAccount(name: string): void {
   const p = getProfile(name);
   if (!p) return;
-  const count = useSessionsStore.getState().sessions.filter((s) => s.profile === name).length;
+  const running = useSessionsStore
+    .getState()
+    .sessions.filter((s) => s.profile === name && s.status !== 'stopped').length;
+  if (running > 0) {
+    toast(
+      `Stop the ${running} running session${running === 1 ? '' : 's'} of "${name}" before deleting it.`,
+      'warning',
+    );
+    return;
+  }
   useUiStore.getState().openDialog({
     kind: 'confirm',
     title: 'Delete Account',
     message: `Delete account "${name}"?`,
-    detail:
-      (count
-        ? `${count} session${count === 1 ? '' : 's'} use this account and keep running. `
-        : '') + `Account folder: ${p.configDir}`,
+    detail: `Its folder (${p.configDir}) is moved to the AgentDeck trash, so the login and history can be recovered. Stopped sessions of this account stay listed but cannot be restarted.`,
     confirmLabel: 'Delete',
     danger: true,
     onConfirm: async () => {

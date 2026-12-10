@@ -234,6 +234,18 @@ export class MockBackend {
     return s;
   }
 
+  private assertProfileIdle(name: string, action: string): void {
+    const running = this.state.sessions.filter(
+      (x) => x.profile === name && x.status !== 'stopped',
+    ).length;
+    if (running > 0) {
+      throw err(
+        'profile_in_use',
+        `Cannot ${action} "${name}" while ${running} of its sessions ${running === 1 ? 'is' : 'are'} running. Stop them first.`,
+      );
+    }
+  }
+
   private findProfile(name: string): Profile {
     const p = this.state.profiles.find((x) => x.name === name);
     if (!p) throw err('profile_not_found', `No account named "${name}".`);
@@ -351,6 +363,7 @@ export class MockBackend {
         const name = str('name');
         const newName = str('newName');
         const p = this.findProfile(name);
+        if (name !== newName) this.assertProfileIdle(name, 'rename');
         if (!PROFILE_NAME_RE.test(newName)) {
           throw err(
             'invalid_name',
@@ -374,6 +387,7 @@ export class MockBackend {
       case 'profile_delete': {
         const name = str('name');
         this.findProfile(name);
+        this.assertProfileIdle(name, 'delete');
         this.state.profiles = this.state.profiles.filter((p) => p.name !== name);
         this.save();
         return null;
