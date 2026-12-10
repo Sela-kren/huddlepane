@@ -37,9 +37,6 @@ pub enum ErrorCode {
     Io,
     /// Anything else. Should be rare.
     Internal,
-    /// Scaffold placeholder: the operation exists in the contract but has no
-    /// implementation yet.
-    NotImplemented,
 }
 
 impl ErrorCode {
@@ -58,7 +55,6 @@ impl ErrorCode {
             Self::HostUnavailable => "host_unavailable",
             Self::Io => "io",
             Self::Internal => "internal",
-            Self::NotImplemented => "not_implemented",
         }
     }
 }
@@ -81,14 +77,6 @@ impl AppError {
             code,
             message: message.into(),
         }
-    }
-
-    /// Placeholder error for contract operations that are not built yet.
-    pub fn not_implemented(what: &str) -> Self {
-        Self::new(
-            ErrorCode::NotImplemented,
-            format!("{what} is not implemented yet in this build of AgentDeck."),
-        )
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
@@ -189,7 +177,6 @@ mod tests {
             ErrorCode::HostUnavailable,
             ErrorCode::Io,
             ErrorCode::Internal,
-            ErrorCode::NotImplemented,
         ] {
             let json = serde_json::to_value(code).unwrap();
             assert_eq!(json, serde_json::Value::String(code.as_str().to_string()));

@@ -121,12 +121,15 @@ export function newSessionDialog(preset?: NewSessionPreset): void {
   });
 }
 
-/** Default folder for a new plain shell, or null when unknown. */
+/**
+ * Folder for a new plain shell: the active session's folder, else the home
+ * folder (else the last used folder while the environment is still loading).
+ */
 function shellCwd(): string | null {
-  return activeSession()?.cwd ?? lastCwd();
+  return activeSession()?.cwd ?? useUiStore.getState().env?.homeDir ?? lastCwd();
 }
 
-/** New plain shell next to the active session (asks for a folder when none is known). */
+/** New plain shell next to the active session, or in the home folder. No dialog. */
 export async function newShell(split?: Edge): Promise<void> {
   const cwd = shellCwd();
   if (!cwd) {
@@ -160,9 +163,9 @@ export async function stopSession(id: string): Promise<void> {
 export async function restartSession(id: string): Promise<void> {
   try {
     const s = await sessionRestart(id);
-    const before = getSession(id);
+    // Reattach first, so the status change below does not attach a second time.
+    terminals.restarted(id);
     useSessionsStore.getState().upsert(s);
-    if (before?.status === 'stopped' || terminals.get(id)) terminals.statusChanged(id, false);
   } catch (err) {
     reportError(err, 'Could not restart the session');
   }

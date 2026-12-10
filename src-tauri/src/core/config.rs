@@ -124,6 +124,10 @@ pub enum BackendPreference {
     Native,
 }
 
+/// Default terminal font stack. Must match `DEFAULT_FONT_FAMILY` in
+/// `src/stores/settings.ts`.
+pub const DEFAULT_FONT_FAMILY: &str = "\"Cascadia Mono\", \"Cascadia Code\", Consolas, \"SF Mono\", Menlo, \"DejaVu Sans Mono\", monospace";
+
 /// User settings, persisted as TOML in `config.toml`, exchanged with the
 /// frontend as camelCase JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,8 +147,7 @@ impl Default for Settings {
             theme: Theme::Dark,
             backend: BackendPreference::Auto,
             font_size: 14,
-            font_family: "Cascadia Code, Menlo, Consolas, \"DejaVu Sans Mono\", monospace"
-                .to_string(),
+            font_family: DEFAULT_FONT_FAMILY.to_string(),
             scrollback: 10_000,
         }
     }
@@ -177,7 +180,12 @@ mod tests {
         assert_eq!(json["theme"], "dark");
         assert_eq!(json["backend"], "auto");
         assert!(json["fontSize"].is_number());
-        assert!(json["fontFamily"].is_string());
+        assert!(
+            json["fontFamily"]
+                .as_str()
+                .unwrap()
+                .starts_with("\"Cascadia Mono\"")
+        );
         assert!(json["scrollback"].is_number());
     }
 

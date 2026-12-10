@@ -45,6 +45,13 @@ export async function bootstrap(): Promise<() => void> {
     platform: () => useUiStore.getState().env?.platform ?? null,
     onError: (message) => useUiStore.getState().pushToast({ kind: 'error', message }),
     onContextMenu: (id, x, y) => terminalContextMenu(id, x, y),
+    // Learn right away whether the process is gone (instead of on the next tick).
+    onStreamEnded: () => {
+      useSessionsStore
+        .getState()
+        .refresh()
+        .catch(() => undefined);
+    },
   });
 
   cleanups.push(registerActions());

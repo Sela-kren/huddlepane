@@ -188,6 +188,7 @@ interface EnvInfo {
   agents: Record<string, boolean>; // keys: claude, codex, gemini, aider
   platform: string; // Rust std::env::consts::OS: 'windows' | 'macos' | 'linux'
   defaultShell: string;
+  homeDir: string; // the user's home folder, where New Shell opens when no session is active
 }
 ```
 
@@ -214,21 +215,20 @@ interface AppError {
 
 Every command rejects with this shape. `message` is a friendly, actionable sentence suitable for a toast. Codes:
 
-| Code                 | Meaning                                                |
-| -------------------- | ------------------------------------------------------ |
-| `tmux_not_installed` | tmux backend requested but tmux is not on PATH         |
-| `agent_not_on_path`  | the profile's agent binary was not found               |
-| `session_name_clash` | a session with that name already exists                |
-| `not_a_git_repo`     | worktree requested but cwd is not inside a git repo    |
-| `profile_exists`     | profile name already taken                             |
-| `profile_not_found`  | no profile with that name                              |
-| `profile_in_use`     | profile rename/delete refused while its sessions run   |
-| `session_not_found`  | no session with that id, or the attachment is gone     |
-| `invalid_name`       | name fails validation                                  |
-| `host_unavailable`   | the native host could not be started or reached        |
-| `io`                 | filesystem or process failure                          |
-| `internal`           | anything else                                          |
-| `not_implemented`    | scaffold placeholder, removed once everything is built |
+| Code                 | Meaning                                              |
+| -------------------- | ---------------------------------------------------- |
+| `tmux_not_installed` | tmux backend requested but tmux is not on PATH       |
+| `agent_not_on_path`  | the profile's agent binary was not found             |
+| `session_name_clash` | a session with that name already exists              |
+| `not_a_git_repo`     | worktree requested but cwd is not inside a git repo  |
+| `profile_exists`     | profile name already taken                           |
+| `profile_not_found`  | no profile with that name                            |
+| `profile_in_use`     | profile rename/delete refused while its sessions run |
+| `session_not_found`  | no session with that id, or the attachment is gone   |
+| `invalid_name`       | name fails validation                                |
+| `host_unavailable`   | the native host could not be started or reached      |
+| `io`                 | filesystem or process failure                        |
+| `internal`           | anything else                                        |
 
 The frontend must treat unknown codes as `internal`.
 
@@ -278,13 +278,15 @@ Semantics:
 
 Emitted globally by the backend (`AppHandle::emit`):
 
-| Event              | Payload                                 | When                                          |
-| ------------------ | --------------------------------------- | --------------------------------------------- |
-| `session-status`   | `{ id: string, status: SessionStatus }` | a status file changed or a process exited     |
-| `sessions-changed` | none                                    | any session was added, removed or renamed     |
-| `pty-exit`         | `{ attachId: string }`                  | an attachment's stream ended (exit or detach) |
+| Event              | Payload                                 | When                                      |
+| ------------------ | --------------------------------------- | ----------------------------------------- |
+| `session-status`   | `{ id: string, status: SessionStatus }` | a status file changed or a process exited |
+| `sessions-changed` | none                                    | any session was added, removed or renamed |
+| `pty-exit`         | `{ attachId: string }`                  | an attachment's stream ended by itself    |
 
 On `sessions-changed` the frontend calls `sessions_list` again.
+
+`pty-exit` fires only when the stream ended on its own: the session's process exited (the native host sends the exit notice first), the backend connection was lost, or the webview stopped receiving. It never fires for `pty_detach` or a window close, so the frontend can treat it as "this terminal is no longer live" and refresh the session list to learn whether the process is gone.
 
 ## 7. PTY streaming flow
 
@@ -299,7 +301,7 @@ xterm.js                api.ts                      commands/pty.rs             
    |<-- Uint8Array --------|<== InvokeResponseBody::Raw(bytes) => ArrayBuffer ======|                       |
    |  onData(str) -------->|-- pty_write {attachId,data} ------------------------->| stream.write          |
    |  onResize ----------->|-- pty_resize ---------------------------------------->| stream.resize         |
-   |                       |<-- event pty-exit {attachId} (EOF or detach) ---------|                       |
+   |                       |<-- event pty-exit {attachId} (stream ended, not detach)                      |
 ```
 
 Binary output: the command takes `on_data: tauri::ipc::Channel<InvokeResponseBody>` and sends `InvokeResponseBody::Raw(Vec<u8>)`. Tauri delivers raw bodies to JS as an `ArrayBuffer` (small payloads inline, large ones via its internal fetch path). A `Channel<Vec<u8>>` must NOT be used: `Vec<u8>` is `Serialize`, so it would arrive as a JSON array of numbers. This was verified against `tauri-2.13.0/src/ipc/channel.rs`.
@@ -428,10 +430,29 @@ On every Claude session create/restart, AgentDeck merges its hooks into `<config
 {
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "C:\\Users\\me\\AppData\\Local\\AgentDeck\\agentdeck.exe", "args": ["hook", "stop"], "timeout": 10 } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Users\\me\\AppData\\Local\\AgentDeck\\agentdeck.exe",
+            "args": ["hook", "stop"],
+            "timeout": 10
+          }
+        ]
+      }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "...agentdeck.exe", "args": ["hook", "pre-tool-use"], "timeout": 10 } ] }
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "...agentdeck.exe",
+            "args": ["hook", "pre-tool-use"],
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

@@ -9,6 +9,24 @@ use crate::core::testutil::TempDir;
 struct FakeBackend {
     sessions: Mutex<Vec<(BackendSpawn, bool)>>,
     output: Vec<u8>,
+    /// Streams stay open until detached (like a live process).
+    hold_open: bool,
+}
+
+/// Reader that yields queued chunks and ends when its sender is dropped.
+struct ChanReader(std::sync::mpsc::Receiver<Vec<u8>>);
+
+impl Read for ChanReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.recv() {
+            Ok(chunk) => {
+                let n = chunk.len().min(buf.len());
+                buf[..n].copy_from_slice(&chunk[..n]);
+                Ok(n)
+            }
+            Err(_) => Ok(0),
+        }
+    }
 }
 
 impl FakeBackend {
@@ -30,7 +48,11 @@ impl FakeBackend {
     }
 }
 
-struct FakeStream(Option<Box<dyn Read + Send>>, Arc<Mutex<Vec<u8>>>);
+struct FakeStream(
+    Option<Box<dyn Read + Send>>,
+    Arc<Mutex<Vec<u8>>>,
+    Option<std::sync::mpsc::Sender<Vec<u8>>>,
+);
 
 impl SessionStream for FakeStream {
     fn take_reader(&mut self) -> Option<Box<dyn Read + Send>> {
@@ -44,6 +66,7 @@ impl SessionStream for FakeStream {
         Ok(())
     }
     fn detach(&mut self) -> AppResult<()> {
+        self.2 = None;
         Ok(())
     }
 }
@@ -94,9 +117,19 @@ impl SessionBackend for FakeBackend {
         if !self.exists(name)? {
             return Err(AppError::session_not_found(name));
         }
+        if self.hold_open {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(self.output.clone()).unwrap();
+            return Ok(Box::new(FakeStream(
+                Some(Box::new(ChanReader(rx))),
+                Arc::new(Mutex::new(Vec::new())),
+                Some(tx),
+            )));
+        }
         Ok(Box::new(FakeStream(
             Some(Box::new(std::io::Cursor::new(self.output.clone()))),
             Arc::new(Mutex::new(Vec::new())),
+            None,
         )))
     }
 }
@@ -129,11 +162,16 @@ struct Fixture {
 }
 
 fn fixture_with(output: &[u8]) -> Fixture {
+    fixture_opts(output, false)
+}
+
+fn fixture_opts(output: &[u8], hold_open: bool) -> Fixture {
     let tmp = TempDir::new();
     let paths = AppPaths::at(tmp.path().join("home"));
     let runner = Arc::new(MockRunner::new());
     let backend = Arc::new(FakeBackend {
         output: output.to_vec(),
+        hold_open,
         ..FakeBackend::default()
     });
     let events = Arc::new(RecordingEvents::default());
@@ -188,6 +226,7 @@ fn env_check_shape() {
         "agents",
         "platform",
         "defaultShell",
+        "homeDir",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");
     }
@@ -538,6 +577,37 @@ fn attach_streams_batches_and_emits_exit() {
         f.core.pty_write(&id, b"x").unwrap_err().code,
         ErrorCode::SessionNotFound
     );
+}
+
+/// `pty-exit` means "the stream ended by itself"; an explicit detach (tab
+/// closed, window closed) must not fire it.
+#[test]
+fn detach_does_not_emit_exit() {
+    let f = fixture_opts(b"prompt> ", true);
+    let s = f.core.session_create(req(&f, None, None)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let id = f
+        .core
+        .pty_attach(
+            &s.id,
+            PtySize::default(),
+            Box::new(move |bytes| lock(&tx).send(bytes).is_ok()),
+        )
+        .unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        b"prompt> "
+    );
+    f.core.pty_detach(&id).unwrap();
+    let id2 = f
+        .core
+        .pty_attach(&s.id, PtySize::default(), Box::new(|_| true))
+        .unwrap();
+    f.core.detach_all();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(lock(&f.events.exits).is_empty(), "detach emitted pty-exit");
+    assert_ne!(id, id2);
 }
 
 #[test]

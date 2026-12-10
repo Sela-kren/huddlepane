@@ -56,6 +56,7 @@ const ENV: EnvInfo = {
   agents: { claude: true, codex: true, gemini: false, aider: false },
   platform: 'windows',
   defaultShell: 'pwsh.exe',
+  homeDir: HOME,
 };
 
 const PICK_FOLDERS = [
@@ -295,13 +296,18 @@ export class MockBackend {
     if (s) this.setStatus(s, 'stopped');
   }
 
+  /** Like the backend: `<base> N`, unique case-insensitively. */
   private uniqueName(base: string): string {
-    const taken = new Set(this.state.sessions.map((s) => s.name));
-    if (!taken.has(base)) return base;
-    for (let i = 2; ; i++) {
-      const candidate = `${base}-${i}`;
-      if (!taken.has(candidate)) return candidate;
+    const taken = new Set(this.state.sessions.map((s) => s.name.toLowerCase()));
+    for (let i = 1; ; i++) {
+      const candidate = `${base} ${i}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
     }
+  }
+
+  private nameTaken(name: string, exceptId?: string): boolean {
+    const lower = name.toLowerCase();
+    return this.state.sessions.some((s) => s.id !== exceptId && s.name.toLowerCase() === lower);
   }
 
   private gitInfoFor(path: string): GitInfo {
@@ -407,11 +413,15 @@ export class MockBackend {
             `Could not find "${prof.agent.type}" on your PATH. Install it or set a command override.`,
           );
         }
-        const requested = optStr('name');
-        if (requested && this.state.sessions.some((s) => s.name === requested)) {
-          throw err('session_name_clash', `A session named "${requested}" already exists.`);
+        if (!cwd.trim()) throw err('io', 'Pick a folder for the session.');
+        const requested = optStr('name')?.trim() || null;
+        if (requested && this.nameTaken(requested)) {
+          throw err(
+            'session_name_clash',
+            `A session named "${requested}" already exists. Pick another name.`,
+          );
         }
-        const name = requested ?? this.uniqueName(prof ? basename(cwd) : 'shell');
+        const name = requested ?? this.uniqueName(prof?.name ?? 'shell');
         const git = this.gitInfoFor(cwd);
         let worktree: Session['worktree'] = null;
         let runCwd = cwd;
@@ -419,8 +429,14 @@ export class MockBackend {
           if (!git.isRepo || !git.root) {
             throw err('not_a_git_repo', `${cwd} is not inside a git repository.`);
           }
-          const path = `${parentDir(git.root)}\\${basename(git.root)}-${name}`;
-          worktree = { path, branch: `agentdeck/${name}`, repoRoot: git.root };
+          const slug =
+            name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 40) || 'session';
+          const path = `${parentDir(git.root)}\\${basename(git.root)}-${slug}`;
+          worktree = { path, branch: `agentdeck/${slug}`, repoRoot: git.root };
           runCwd = path;
         }
         const s = seedSession(name, prof?.name ?? null, runCwd, 'idle', null, 0);
@@ -461,8 +477,11 @@ export class MockBackend {
         const s = this.session(str('id'));
         const name = str('name').trim();
         if (!name) throw err('invalid_name', 'Session names cannot be empty.');
-        if (this.state.sessions.some((x) => x.name === name && x.id !== s.id)) {
-          throw err('session_name_clash', `A session named "${name}" already exists.`);
+        if (this.nameTaken(name, s.id)) {
+          throw err(
+            'session_name_clash',
+            `A session named "${name}" already exists. Pick another name.`,
+          );
         }
         s.name = name;
         this.save();
@@ -524,9 +543,9 @@ export class MockBackend {
         const attachId = str('attachId');
         const att = this.attachments.get(attachId);
         if (att) {
+          // Like the real backend: an explicit detach emits no pty-exit.
           this.ptys.get(att.sessionId)?.unsubscribe(attachId);
           this.attachments.delete(attachId);
-          this.emit(EVENTS.ptyExit, { attachId });
         }
         return null;
       }
@@ -564,7 +583,7 @@ export class MockBackend {
       }
 
       default:
-        throw err('not_implemented', `The mock does not implement "${cmd}".`);
+        throw err('internal', `The mock does not implement "${cmd}".`);
     }
   }
 }

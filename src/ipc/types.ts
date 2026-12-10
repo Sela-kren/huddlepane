@@ -63,6 +63,8 @@ export interface EnvInfo {
   /** Node-style OS name from Rust: 'windows' | 'macos' | 'linux' | ... */
   platform: string;
   defaultShell: string;
+  /** The user's home folder; a new shell opens here when no session is active. */
+  homeDir: string;
 }
 
 export interface GitInfo {
@@ -96,8 +98,7 @@ export type ErrorCode =
   | 'invalid_name'
   | 'host_unavailable'
   | 'io'
-  | 'internal'
-  | 'not_implemented';
+  | 'internal';
 
 /** Rejection value of every command promise. `message` is user-facing. */
 export interface AppError {

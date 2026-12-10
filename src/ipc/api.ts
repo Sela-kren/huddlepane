@@ -101,7 +101,6 @@ const KNOWN_CODES = new Set<string>([
   'host_unavailable',
   'io',
   'internal',
-  'not_implemented',
 ]);
 
 /** Normalize anything thrown into an `AppError`; unknown codes become `internal`. */

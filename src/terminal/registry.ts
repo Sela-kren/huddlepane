@@ -55,6 +55,8 @@ export interface TerminalHooks {
   onError: (message: string) => void;
   /** Right-click inside a terminal. */
   onContextMenu: (sessionId: string, x: number, y: number) => void;
+  /** A terminal's stream ended by itself (`pty-exit`): the process probably exited. */
+  onStreamEnded: (sessionId: string) => void;
 }
 
 const RESIZE_DEBOUNCE_MS = 80;
@@ -306,9 +308,23 @@ class TermEntry {
     if (this.ui().phase !== 'ended') setUi(this.sessionId, { phase: 'ended', message });
   }
 
-  /** Reattach after a restart. */
+  /** Reattach after the session runs again (restart from elsewhere). */
   reattach(): void {
     if (this.ui().phase !== 'ended') return;
+    this.restarted();
+  }
+
+  /**
+   * The session was restarted: drop the old attachment (its stream belongs
+   * to the old process and may not have reported its end yet) and attach to
+   * the new process.
+   */
+  restarted(): void {
+    if (this.disposed || this.ui().phase === 'new') return;
+    this.attachSeq++;
+    const old = this.attachment;
+    this.attachment = null;
+    old?.detach().catch(() => undefined);
     this.term.write('\r\n\x1b[2m--- session restarted ---\x1b[0m\r\n');
     void this.attach();
   }
@@ -376,7 +392,10 @@ class TerminalRegistry {
       this.exitListening = true;
       onPtyExit(({ attachId }) => {
         for (const entry of this.entries.values()) {
-          if (entry.ownsAttach(attachId)) entry.markEnded();
+          if (entry.ownsAttach(attachId)) {
+            entry.markEnded();
+            this.hooks?.onStreamEnded(entry.sessionId);
+          }
         }
       }).catch((err: unknown) => console.warn('listen pty-exit failed', err));
     }
@@ -429,6 +448,11 @@ class TerminalRegistry {
     if (!e) return;
     if (stopped) e.markEnded('Session ended.');
     else e.reattach();
+  }
+
+  /** The session was restarted: attach every open terminal to the new process. */
+  restarted(sessionId: string): void {
+    this.entries.get(sessionId)?.restarted();
   }
 
   applySettings(s: Settings): void {

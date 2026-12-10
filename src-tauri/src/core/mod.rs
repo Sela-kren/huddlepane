@@ -65,6 +65,9 @@ pub struct EnvInfo {
     pub platform: String,
     /// Shell used for plain-shell sessions.
     pub default_shell: String,
+    /// The user's home folder: where a new shell opens when no session is
+    /// active.
+    pub home_dir: String,
 }
 
 /// Outbound events. Implemented by the Tauri layer with `AppHandle::emit`.
@@ -909,8 +912,11 @@ impl Core {
 
     /// Attach to a session. Output is batched (flushed every
     /// [`BATCH_INTERVAL`] or [`BATCH_BYTES`]) and handed to `on_data`. When
-    /// the stream ends, or `on_data` reports the receiver gone, the
-    /// attachment is cleaned up and `pty-exit` is emitted.
+    /// the stream ends by itself (the process exited, or the backend went
+    /// away), or `on_data` reports the receiver gone, the attachment is
+    /// cleaned up and `pty-exit` is emitted. A detach requested through
+    /// [`Core::pty_detach`] or [`Core::detach_all`] emits nothing: the
+    /// caller already knows.
     pub fn pty_attach(
         &self,
         session_id: &str,
@@ -949,10 +955,13 @@ impl Core {
             .spawn(move || {
                 pump_batches(&rx, &on_data);
                 if let Some(inner) = weak.upgrade() {
-                    if let Some(mut stream) = lock(&inner.attachments).remove(&id) {
+                    // Still registered = nobody detached it: the stream ended
+                    // on its own. Removed already = an explicit detach.
+                    let stream = lock(&inner.attachments).remove(&id);
+                    if let Some(mut stream) = stream {
                         let _ = stream.detach();
+                        inner.events.pty_exit(&PtyExitEvent { attach_id: id });
                     }
-                    inner.events.pty_exit(&PtyExitEvent { attach_id: id });
                 }
             })?;
         Ok(attach_id)
@@ -1045,6 +1054,7 @@ impl Core {
             agents,
             platform: std::env::consts::OS.to_string(),
             default_shell: launch::default_shell_name(self.inner.runner.as_ref()),
+            home_dir: home_dir().to_string_lossy().into_owned(),
         })
     }
 

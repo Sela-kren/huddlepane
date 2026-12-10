@@ -14,15 +14,16 @@
       {
         "label": "main",
         "title": "AgentDeck",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 640,
-        "minHeight": 400,
-        "center": true
+        "width": 1400,
+        "height": 900,
+        "minWidth": 800,
+        "minHeight": 500,
+        "center": true,
+        "backgroundColor": "#1f1f1f"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost",
       "devCsp": null
     }
   },
