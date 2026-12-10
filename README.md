@@ -2,9 +2,7 @@
 
 Tabbed, split-pane terminals for running several coding agents side by side.
 
-<!-- TODO: replace this placeholder with a screenshot or GIF (docs/screenshot.png) once the workspace UI lands. -->
-
-> _Screenshot / GIF coming soon._
+![AgentDeck: two Claude Code accounts and a shell in split panes](docs/screenshot-dark.png)
 
 > **Status:** early development (Milestone 1). Expect breaking changes.
 
@@ -36,6 +34,16 @@ Download the latest release from the [Releases page](https://github.com/agentdec
 | Linux   | `AgentDeck_<version>_amd64.AppImage` or `agentdeck_<version>_amd64.deb` |
 
 The Windows installer bundles the WebView2 bootstrapper, so it works on a clean machine. Early builds are not code signed yet; your OS may show a warning on first launch.
+
+#### Windows
+
+1. Run `AgentDeck_0.1.0_x64-setup.exe` (the version number changes with each release).
+2. The installer is not signed yet, so Microsoft Defender SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
+3. It installs for your user only, into `%LOCALAPPDATA%\AgentDeck`, without asking for admin rights, and adds AgentDeck to the Start Menu.
+
+Upgrading: Setup has to stop AgentDeck's background session host, because the host keeps the program file in use. **Installing an update (or uninstalling) ends all running sessions**: the shells and agents in them are closed. Setup asks first. Your accounts, layout and settings stay.
+
+Uninstall from Settings > Apps > Installed apps. Your data in `%USERPROFILE%\.agentdeck` (accounts, their agent logins, settings, layout) is left in place; delete that folder yourself if you want it gone.
 
 You still need the agents themselves (for example `npm install -g @anthropic-ai/claude-code`). AgentDeck shows which agents it found on your PATH.
 
@@ -72,11 +80,11 @@ npm run tauri build    # build installers into src-tauri/target/release/bundle
 
 ## First-time login per account
 
-1. Open the Profiles view and add a profile, for example `work` with agent **Claude**.
-2. Start a new session with that profile (Ctrl/Cmd+Shift+N).
-3. In the Claude Code prompt run `/login` and sign in with that account.
+1. Open the Accounts view and add an account (Ctrl/Cmd+Shift+A), for example `work` with agent **Claude Code**.
+2. Click **Open a Terminal to Log In**, or start a new session with that account (Ctrl/Cmd+Shift+N).
+3. Follow Claude Code's first-run screens, or run `/login` in the Claude Code prompt, and sign in with that account.
 
-Do this once per profile. The login is stored by Claude Code inside that profile's directory. AgentDeck itself never reads, copies or logs credential files; it only points the agent at the directory through an environment variable.
+Do this once per account. The login is stored by Claude Code inside that profile's directory. AgentDeck itself never reads, copies or logs credential files; it only points the agent at the directory through an environment variable.
 
 ## How persistence works
 
@@ -98,19 +106,23 @@ Planned, not available yet: run your sessions on another machine and attach to t
 
 ## Keyboard shortcuts
 
-| Action          | Windows / Linux | macOS          |
-| --------------- | --------------- | -------------- |
-| New session     | Ctrl+Shift+N    | Cmd+Shift+N    |
-| New shell       | Ctrl+Shift+T    | Cmd+Shift+T    |
-| Split right     | Ctrl+\          | Cmd+\          |
-| Split down      | Ctrl+Shift+\    | Cmd+Shift+\    |
-| Close tab       | Ctrl+W          | Cmd+W          |
-| Next tab        | Ctrl+Tab        | Ctrl+Tab       |
-| Previous tab    | Ctrl+Shift+Tab  | Ctrl+Shift+Tab |
-| Focus pane      | Alt+Arrow       | Alt+Arrow      |
-| Maximize pane   | Ctrl+Shift+M    | Cmd+Shift+M    |
-| Command palette | Ctrl+Shift+P    | Cmd+Shift+P    |
-| Toggle sidebar  | Ctrl+B          | Cmd+B          |
+| Action           | Windows / Linux  | macOS          |
+| ---------------- | ---------------- | -------------- |
+| New session      | Ctrl+Shift+N     | Cmd+Shift+N    |
+| New shell        | Ctrl+Shift+T     | Cmd+Shift+T    |
+| Add account      | Ctrl+Shift+A     | Cmd+Shift+A    |
+| Split right      | Ctrl+\           | Cmd+\          |
+| Split down       | Ctrl+Shift+\     | Cmd+Shift+\    |
+| Close tab        | Ctrl+W           | Cmd+W          |
+| Next tab         | Ctrl+Tab         | Ctrl+Tab       |
+| Previous tab     | Ctrl+Shift+Tab   | Ctrl+Shift+Tab |
+| Focus pane       | Alt+Arrow        | Alt+Arrow      |
+| Maximize pane    | Ctrl+Shift+M     | Cmd+Shift+M    |
+| Command palette  | Ctrl+Shift+P     | Cmd+Shift+P    |
+| Toggle sidebar   | Ctrl+B           | Cmd+B          |
+| Focus tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
+
+In a terminal: Ctrl+C copies when text is selected and interrupts the running program otherwise; Ctrl+V pastes (Ctrl+Shift+C and Ctrl+Shift+V work too); Ctrl+F finds in the terminal. On macOS use Cmd+C, Cmd+V and Cmd+F.
 
 ## Roadmap
 
@@ -130,6 +142,10 @@ Planned, not available yet: run your sessions on another machine and attach to t
 AgentDeck is an independent open source project. It is **not affiliated with or endorsed by Anthropic**, OpenAI, Google or any other provider. "Claude" and "Claude Code" are trademarks of Anthropic.
 
 AgentDeck only launches the official command line tools you install yourself. You are responsible for following each provider's terms of service, including any rules about how many accounts you may use and how they may be shared.
+
+## Credits
+
+Icons are [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The AgentDeck app icon is original artwork.
 
 ## License
 

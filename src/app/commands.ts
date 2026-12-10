@@ -311,7 +311,7 @@ export async function renameAccount(name: string, newName: string): Promise<bool
 
 /** Open a terminal for a freshly added account so the user can log in once. */
 export async function openLoginTerminal(profileName: string): Promise<void> {
-  const cwd = lastCwd() ?? activeSession()?.cwd;
+  const cwd = lastCwd() ?? activeSession()?.cwd ?? useUiStore.getState().env?.homeDir;
   if (!cwd) {
     newSessionDialog({ profile: profileName });
     return;
