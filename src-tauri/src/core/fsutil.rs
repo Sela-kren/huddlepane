@@ -94,9 +94,64 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> AppResult<Option<T>> {
     }
 }
 
+/// Wait until process `pid` has exited, up to `timeout`. True when it is
+/// gone (or never existed).
+pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        // SAFETY: FFI with plain values; a null handle means the process is
+        // gone or inaccessible, which we treat as gone.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return true;
+        }
+        let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: `handle` is a valid process handle we own.
+        let r = unsafe { WaitForSingleObject(handle, ms) };
+        // SAFETY: as above.
+        unsafe { CloseHandle(handle) };
+        r != WAIT_TIMEOUT
+    }
+    #[cfg(unix)]
+    {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            // SAFETY: signal 0 only checks for existence.
+            let gone = unsafe { libc::kill(pid as libc::pid_t, 0) } != 0;
+            if gone {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_for_exit_times_out_then_sees_exit() {
+        use std::time::Duration;
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .args(["/c", "ping -n 3 127.0.0.1 >nul"])
+                .spawn()
+        } else {
+            std::process::Command::new("sleep").arg("1").spawn()
+        }
+        .unwrap();
+        assert!(!wait_for_exit(child.id(), Duration::from_millis(100)));
+        assert!(wait_for_exit(child.id(), Duration::from_secs(10)));
+        let _ = child.wait();
+    }
 
     #[test]
     fn atomic_write_replaces_and_leaves_no_temp() {

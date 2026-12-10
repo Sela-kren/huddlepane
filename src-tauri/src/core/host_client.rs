@@ -197,6 +197,11 @@ impl NativeHostBackend {
             .ok_or_else(|| AppError::host_unavailable("The AgentDeck session host is not running."))
     }
 
+    /// The running host's discovery info, without starting one.
+    pub fn running_host(&self) -> Option<HostInfo> {
+        self.find_running()
+    }
+
     /// Ask the host to exit (`force` kills running sessions first).
     pub fn shutdown_host(&self, force: bool) -> AppResult<()> {
         self.expect_ok(false, |req_id| ClientMsg::Shutdown { req_id, force })

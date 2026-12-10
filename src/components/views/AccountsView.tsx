@@ -11,6 +11,7 @@ import { agentLabel, useProfilesStore } from '../../stores/profiles';
 import { useSessionsStore } from '../../stores/sessions';
 import { useUiStore } from '../../stores/ui';
 import { AccountBadge, Codicon } from '../primitives';
+import { shortcutFor } from '../../palette/keys';
 import { IconButton, InlineEdit, ViewTitle } from './common';
 
 export function AccountsView() {
@@ -27,7 +28,11 @@ export function AccountsView() {
   return (
     <>
       <ViewTitle title="Accounts">
-        <IconButton icon="add" label="Add Account..." onClick={addAccount} />
+        <IconButton
+          icon="add"
+          label={`Add Account... (${shortcutFor('account.add') ?? ''})`}
+          onClick={addAccount}
+        />
         <IconButton
           icon="refresh"
           label="Refresh"

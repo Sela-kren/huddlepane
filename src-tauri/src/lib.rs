@@ -178,6 +178,37 @@ pub fn run_host_cli() -> i32 {
     }
 }
 
+/// `agentdeck --host-running` (`stop == false`) and `agentdeck --stop-host`
+/// (`stop == true`), used by the Windows installer before it replaces the
+/// executable, which a running host keeps locked.
+///
+/// Exit codes: 0 = a host is running (`--host-running`) or was stopped
+/// (`--stop-host`); 1 = no host is running; 2 = the host could not be
+/// stopped. `--stop-host` ends every running session.
+pub fn run_stop_host_cli(stop: bool) -> i32 {
+    use crate::core::host_client::{HostLauncher, NativeHostBackend};
+    let Ok(paths) = AppPaths::resolve() else {
+        return 1;
+    };
+    let backend = NativeHostBackend::new(paths, HostLauncher::Never);
+    let Some(info) = backend.running_host() else {
+        return 1;
+    };
+    if !stop {
+        return 0;
+    }
+    if let Err(err) = backend.shutdown_host(true) {
+        eprintln!("agentdeck: could not stop the session host: {err}");
+        return 2;
+    }
+    if crate::core::fsutil::wait_for_exit(info.pid, std::time::Duration::from_secs(10)) {
+        0
+    } else {
+        eprintln!("agentdeck: the session host (pid {}) did not exit", info.pid);
+        2
+    }
+}
+
 /// `agentdeck hook <event>`. Returns the process exit code.
 ///
 /// Always 0, and never writes to stdout: Claude Code treats exit code 2 as

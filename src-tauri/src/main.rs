@@ -8,6 +8,8 @@ fn main() {
     let first = args.next();
     match first.as_ref().and_then(|a| a.to_str()) {
         Some("--host") => std::process::exit(agentdeck_lib::run_host_cli()),
+        Some("--host-running") => std::process::exit(agentdeck_lib::run_stop_host_cli(false)),
+        Some("--stop-host") => std::process::exit(agentdeck_lib::run_stop_host_cli(true)),
         Some("hook") => {
             let event = args.next();
             let event = event.as_ref().and_then(|a| a.to_str());
