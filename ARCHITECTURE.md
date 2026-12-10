@@ -30,13 +30,17 @@ AgentDeck is a Tauri v2 desktop app. Its workspace is a VS Code-style grid of ta
 
 `main.rs` dispatches on the first argument **before** Tauri starts:
 
-| Invocation               | Role                                          | Window |
-| ------------------------ | --------------------------------------------- | ------ |
-| `agentdeck`              | GUI                                           | yes    |
-| `agentdeck --host`       | Native session host daemon (started detached) | no     |
-| `agentdeck hook <event>` | Claude Code hook handler, reads JSON on stdin | no     |
+| Invocation                 | Role                                                                                        | Window |
+| -------------------------- | ------------------------------------------------------------------------------------------- | ------ |
+| `agentdeck`                | GUI                                                                                         | yes    |
+| `agentdeck --host`         | Native session host daemon (started detached)                                               | no     |
+| `agentdeck hook <event>`   | Claude Code hook handler, reads JSON on stdin                                               | no     |
+| `agentdeck --host-running` | Exit 0 if a host answers, 1 if not                                                          | no     |
+| `agentdeck --stop-host`    | Stop the host and every session (installer hooks); exit 0 stopped, 1 none running, 2 failed | no     |
 
-Release builds use the Windows GUI subsystem, so `--host` and `hook` have no console. Piped stdin still works for `hook` because the parent passes the pipe handles.
+Release builds use the Windows GUI subsystem, so `--host` and `hook` have no console. Piped stdin still works for `hook` because the parent passes the pipe handles. (PowerShell does not wait for a GUI-subsystem program it runs directly; pipe its output, e.g. `| Out-Null`, to wait and to get `$LASTEXITCODE`. Claude Code and other programs that spawn the hook do wait.)
+
+The Windows installer runs `--host-running` and `--stop-host` of the installed exe before an upgrade or uninstall (`src-tauri/windows/installer-hooks.nsh`), because a running host keeps the exe locked.
 
 ## 2. Module map
 
