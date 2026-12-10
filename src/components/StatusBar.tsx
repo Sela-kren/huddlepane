@@ -1,18 +1,126 @@
+import { activeSessionOf, findGroup } from '../panes/tree';
+import { registry } from '../palette/registry';
+import { useLayoutStore } from '../stores/layout';
+import { agentLabel, useProfilesStore } from '../stores/profiles';
+import { useSessionsStore } from '../stores/sessions';
+import { useSettingsStore } from '../stores/settings';
 import { useUiStore } from '../stores/ui';
+import { toggleTheme } from '../app/commands';
+import { isMockBackend } from '../ipc/api';
+import { AccountBadge, Codicon } from './primitives';
 
-/** Bottom status bar: backend and platform info from `env_check`. */
+/** Bottom status bar, VS Code style. */
 export function StatusBar() {
   const env = useUiStore((s) => s.env);
+  const theme = useSettingsStore((s) => s.settings.theme);
+  const sessions = useSessionsStore((s) => s.sessions);
+  const profiles = useProfilesStore((s) => s.profiles);
+  const activeId = useLayoutStore((s) =>
+    activeSessionOf(s.focusedGroupId ? findGroup(s.root, s.focusedGroupId) : undefined),
+  );
+  const selectView = useLayoutStore((s) => s.selectView);
+  const mock = import.meta.env.DEV && isMockBackend();
+
+  const active = sessions.find((s) => s.id === activeId);
+  const profile = active?.profile ? profiles.find((p) => p.name === active.profile) : undefined;
+  const running = sessions.filter((s) => s.status !== 'stopped').length;
+  const waiting = sessions.filter((s) => s.status === 'waiting').length;
+  const working = sessions.filter((s) => s.status === 'working').length;
+
+  const counts =
+    `${running} session${running === 1 ? '' : 's'}` +
+    (working ? `, ${working} working` : '') +
+    (waiting ? `, ${waiting} waiting` : '');
 
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-4 bg-deck-accent px-3 text-xs text-white">
-      <span>AgentDeck</span>
-      {env && (
-        <>
-          <span>backend: {env.backend}</span>
-          <span>{env.platform}</span>
-        </>
-      )}
+    <footer className="statusbar" aria-label="Status bar">
+      <div className="side left">
+        <button
+          type="button"
+          className="status-item remote"
+          title={mock ? 'Local (development mock backend)' : 'Local machine'}
+          onClick={() => registry.run('palette.open')}
+        >
+          <Codicon name="remote" />
+          <span>{mock ? 'Local (mock)' : 'Local'}</span>
+        </button>
+        {active?.gitBranch && (
+          <span className="status-item" title={`Git branch of ${active.name}`}>
+            <Codicon name="git-branch" />
+            {active.gitBranch}
+          </span>
+        )}
+        {active?.worktree && (
+          <span className="status-item" title={`Worktree: ${active.worktree.path}`}>
+            <Codicon name="repo-forked" />
+            worktree
+          </span>
+        )}
+      </div>
+      <div className="side right">
+        {active && (
+          <button
+            type="button"
+            className="status-item"
+            title={
+              profile ? `Account ${profile.name} (${agentLabel(profile.agent)})` : 'Plain shell'
+            }
+            onClick={() => selectView('accounts', { forceShow: true })}
+          >
+            {profile ? (
+              <>
+                <AccountBadge profile={profile} />
+                {profile.name}
+              </>
+            ) : (
+              <>
+                <Codicon name="terminal" />
+                shell
+              </>
+            )}
+          </button>
+        )}
+        <button
+          type="button"
+          className="status-item"
+          title="Show sessions"
+          onClick={() => selectView('sessions', { forceShow: true })}
+        >
+          {waiting > 0 ? (
+            <Codicon name="bell-dot" style={{ color: 'var(--waiting)' }} />
+          ) : (
+            <Codicon name="layers" />
+          )}
+          {counts}
+        </button>
+        {env && (
+          <span
+            className="status-item"
+            title={`Session backend: ${env.backend}${env.tmuxVersion ? ` (tmux ${env.tmuxVersion})` : ''}`}
+          >
+            <Codicon name="server-process" />
+            {env.backend}
+          </span>
+        )}
+        <button
+          type="button"
+          className="status-item"
+          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          onClick={toggleTheme}
+        >
+          <Codicon name="color-mode" />
+        </button>
+        <button
+          type="button"
+          className="status-item"
+          title="Notifications"
+          aria-label="Notifications"
+          onClick={() => registry.run('palette.open')}
+        >
+          <Codicon name="bell" />
+        </button>
+      </div>
     </footer>
   );
 }

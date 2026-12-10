@@ -1,40 +1,51 @@
-import { useUiStore, type ActivityView } from '../stores/ui';
+import { shortcutFor } from '../palette/keys';
+import type { SidebarView } from '../panes/tree';
+import { useLayoutStore } from '../stores/layout';
+import { useSessionsStore } from '../stores/sessions';
+import { Codicon } from './primitives';
 
-const ITEMS: { view: ActivityView; label: string; glyph: string }[] = [
-  { view: 'sessions', label: 'Sessions', glyph: '▣' },
-  { view: 'profiles', label: 'Profiles', glyph: '◎' },
-  { view: 'settings', label: 'Settings', glyph: '⚙' },
+const TOP: { view: SidebarView; label: string; icon: string }[] = [
+  { view: 'sessions', label: 'Sessions', icon: 'layers' },
+  { view: 'accounts', label: 'Accounts', icon: 'account' },
+  { view: 'explorer', label: 'Explorer', icon: 'files' },
+  { view: 'tasks', label: 'Tasks', icon: 'checklist' },
 ];
 
 /** Vertical icon bar on the far left, VS Code style. */
 export function ActivityBar() {
-  const activeView = useUiStore((s) => s.activeView);
-  const sidebarVisible = useUiStore((s) => s.sidebarVisible);
-  const selectView = useUiStore((s) => s.selectView);
+  const view = useLayoutStore((s) => s.sidebar.view);
+  const visible = useLayoutStore((s) => s.sidebar.visible);
+  const selectView = useLayoutStore((s) => s.selectView);
+  const waiting = useSessionsStore((s) => s.sessions.filter((x) => x.status === 'waiting').length);
+
+  const item = (v: SidebarView, label: string, icon: string, badge?: number) => {
+    const active = visible && view === v;
+    const sc = v === 'sessions' ? shortcutFor('sidebar.toggle') : undefined;
+    return (
+      <button
+        key={v}
+        type="button"
+        role="tab"
+        className={`activity-item ${active ? 'active' : ''}`}
+        title={sc ? `${label} (${sc})` : label}
+        aria-label={badge ? `${label}, ${badge} waiting for input` : label}
+        aria-selected={active}
+        onClick={() => selectView(v)}
+      >
+        <Codicon name={icon} />
+        {badge ? <span className="activity-badge">{badge}</span> : null}
+      </button>
+    );
+  };
 
   return (
-    <nav
-      aria-label="Activity bar"
-      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-deck-border bg-deck-bar py-2"
-    >
-      {ITEMS.map((item) => {
-        const active = sidebarVisible && activeView === item.view;
-        return (
-          <button
-            key={item.view}
-            type="button"
-            title={item.label}
-            aria-label={item.label}
-            aria-pressed={active}
-            onClick={() => selectView(item.view)}
-            className={`flex h-10 w-10 items-center justify-center rounded text-xl ${
-              active ? 'text-white' : 'text-deck-muted hover:text-deck-fg'
-            }`}
-          >
-            {item.glyph}
-          </button>
-        );
-      })}
+    <nav className="activitybar" aria-label="Activity bar">
+      <div role="tablist" aria-orientation="vertical" aria-label="Views">
+        {TOP.map((t) => item(t.view, t.label, t.icon, t.view === 'sessions' ? waiting : undefined))}
+      </div>
+      <div role="tablist" aria-orientation="vertical" aria-label="Manage">
+        {item('settings', 'Settings', 'settings-gear')}
+      </div>
     </nav>
   );
 }

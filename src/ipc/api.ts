@@ -2,6 +2,11 @@
  * Typed wrappers over Tauri `invoke` / `listen` / `Channel`.
  * This module is the ONLY place in the frontend that talks to the backend.
  * Every function rejects with an `AppError` (`{ code, message }`).
+ *
+ * The wire calls go through a `Transport`. Inside Tauri it is the real IPC.
+ * In a plain browser during development (`npm run dev`, no
+ * `window.__TAURI_INTERNALS__`) an in-memory mock is loaded lazily instead;
+ * the `import.meta.env.DEV` guard keeps it out of production bundles.
  */
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -21,10 +26,58 @@ import {
   type Settings,
 } from './types';
 
+export type { UnlistenFn };
+
+/** The three IPC primitives, so a mock can stand in for Tauri. */
+export interface Transport {
+  invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+  listen<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn>;
+  /** Create a channel object to pass as a command argument. */
+  channel(onmessage: (msg: ArrayBuffer) => void): unknown;
+}
+
+const tauriTransport: Transport = {
+  invoke: <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args),
+  listen: <T>(event: string, cb: (payload: T) => void) => listen<T>(event, (e) => cb(e.payload)),
+  channel: (onmessage) => {
+    const channel = new Channel<ArrayBuffer>();
+    channel.onmessage = onmessage;
+    return channel;
+  },
+};
+
+/** True inside the Tauri webview. */
+export function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/** True when the in-browser development mock is in use. */
+export function isMockBackend(): boolean {
+  return import.meta.env.DEV && !isTauri();
+}
+
+let transportPromise: Promise<Transport> | null = null;
+
+function transport(): Promise<Transport> {
+  if (!transportPromise) {
+    transportPromise =
+      import.meta.env.DEV && !isTauri()
+        ? import('./mock/transport').then((m) => m.createMockTransport())
+        : Promise.resolve(tauriTransport);
+  }
+  return transportPromise;
+}
+
+/** Replace the transport (tests). */
+export function setTransport(t: Transport): void {
+  transportPromise = Promise.resolve(t);
+}
+
 /** Invoke a command and normalize any rejection into an `AppError`. */
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(cmd, args);
+    const t = await transport();
+    return await t.invoke<T>(cmd, args);
   } catch (err) {
     throw toAppError(err);
   }
@@ -35,8 +88,26 @@ async function callVoid(cmd: string, args?: Record<string, unknown>): Promise<vo
   await call<null>(cmd, args);
 }
 
+const KNOWN_CODES = new Set<string>([
+  'tmux_not_installed',
+  'agent_not_on_path',
+  'session_name_clash',
+  'not_a_git_repo',
+  'profile_exists',
+  'profile_not_found',
+  'session_not_found',
+  'invalid_name',
+  'host_unavailable',
+  'io',
+  'internal',
+  'not_implemented',
+]);
+
+/** Normalize anything thrown into an `AppError`; unknown codes become `internal`. */
 export function toAppError(err: unknown): AppError {
-  if (isAppError(err)) return err;
+  if (isAppError(err)) {
+    return KNOWN_CODES.has(err.code) ? err : { code: 'internal', message: err.message };
+  }
   const message = err instanceof Error ? err.message : String(err);
   return { code: 'internal', message };
 }
@@ -96,8 +167,8 @@ export async function ptyAttach(
   rows: number,
   onData: (bytes: Uint8Array) => void,
 ): Promise<PtyAttachment> {
-  const channel = new Channel<ArrayBuffer>();
-  channel.onmessage = (buf) => onData(new Uint8Array(buf));
+  const t = await transport();
+  const channel = t.channel((buf) => onData(new Uint8Array(buf)));
   const attachId = await call<string>('pty_attach', { sessionId, cols, rows, onData: channel });
   return {
     attachId,
@@ -139,11 +210,16 @@ export const pickFolder = () => call<string | null>('pick_folder');
 
 // ---- events ----------------------------------------------------------------
 
+async function on<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  const t = await transport();
+  return t.listen<T>(event, cb);
+}
+
 export const onSessionStatus = (cb: (e: SessionStatusEvent) => void): Promise<UnlistenFn> =>
-  listen<SessionStatusEvent>(EVENTS.sessionStatus, (e) => cb(e.payload));
+  on<SessionStatusEvent>(EVENTS.sessionStatus, cb);
 
 export const onSessionsChanged = (cb: () => void): Promise<UnlistenFn> =>
-  listen(EVENTS.sessionsChanged, () => cb());
+  on<null>(EVENTS.sessionsChanged, () => cb());
 
 export const onPtyExit = (cb: (e: PtyExitEvent) => void): Promise<UnlistenFn> =>
-  listen<PtyExitEvent>(EVENTS.ptyExit, (e) => cb(e.payload));
+  on<PtyExitEvent>(EVENTS.ptyExit, cb);

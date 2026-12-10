@@ -1,0 +1,561 @@
+/**
+ * In-memory implementation of every backend command, for development in a
+ * plain browser and for tests. It follows ARCHITECTURE.md sections 4 to 7:
+ * camelCase arguments, `AppError` rejections, the same events.
+ */
+import {
+  EVENTS,
+  PROFILE_NAME_RE,
+  type AgentKind,
+  type AppError,
+  type EnvInfo,
+  type ErrorCode,
+  type GitInfo,
+  type Profile,
+  type Session,
+  type SessionStatus,
+  type Settings,
+} from '../types';
+import { FakePty } from './fakePty';
+
+export interface MockChannel {
+  onmessage: (msg: ArrayBuffer) => void;
+}
+
+interface Persisted {
+  profiles: Profile[];
+  sessions: Session[];
+  layout: unknown;
+  settings: Settings;
+}
+
+export interface MockOptions {
+  /** Persist state in localStorage between reloads. */
+  persist?: boolean;
+  /** Simulated command latency in ms. */
+  latency?: number;
+  /** Let one agent session pick up work by itself every so often. */
+  activity?: boolean;
+}
+
+const STORAGE_KEY = 'agentdeck.mock.v1';
+const HOME = 'C:\\Users\\you';
+
+export const MOCK_DEFAULT_SETTINGS: Settings = {
+  theme: 'dark',
+  backend: 'auto',
+  fontSize: 14,
+  fontFamily:
+    '"Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace',
+  scrollback: 10000,
+};
+
+const ENV: EnvInfo = {
+  backend: 'native',
+  tmuxVersion: null,
+  agents: { claude: true, codex: true, gemini: false, aider: false },
+  platform: 'windows',
+  defaultShell: 'pwsh.exe',
+};
+
+const PICK_FOLDERS = [
+  'C:\\dev\\shop-api',
+  'C:\\dev\\docs-site',
+  'C:\\dev\\new-project',
+  'C:\\tmp\\scratch',
+];
+
+function err(code: ErrorCode, message: string): AppError {
+  return { code, message };
+}
+
+function uuid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+function parentDir(path: string): string {
+  const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+  return idx > 0 ? path.slice(0, idx) : path;
+}
+
+function profile(name: string, agent: AgentKind, color: string): Profile {
+  return { name, agent, color, configDir: `${HOME}\\.agentdeck\\profiles\\${name}` };
+}
+
+function seedSession(
+  name: string,
+  prof: string | null,
+  cwd: string,
+  status: SessionStatus,
+  gitBranch: string | null,
+  minutesAgo: number,
+): Session {
+  const id = uuid();
+  return {
+    id,
+    name,
+    profile: prof,
+    cwd,
+    worktree: null,
+    command: null,
+    backend: 'native',
+    backendName: `agentdeck-${id.slice(0, 8)}`,
+    status,
+    gitBranch,
+    createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  };
+}
+
+function seed(): Persisted {
+  const billing = seedSession(
+    'billing-rounding',
+    'personal',
+    'C:\\dev\\billing-billing-rounding',
+    'waiting',
+    'agentdeck/billing-rounding',
+    18,
+  );
+  billing.worktree = {
+    path: 'C:\\dev\\billing-billing-rounding',
+    branch: 'agentdeck/billing-rounding',
+    repoRoot: 'C:\\dev\\billing',
+  };
+  return {
+    profiles: [
+      profile('work', { type: 'claude' }, '#d97757'),
+      profile('personal', { type: 'claude' }, '#b180d7'),
+      profile('codex-lab', { type: 'codex' }, '#4ec9b0'),
+    ],
+    sessions: [
+      seedSession('shop-api', 'work', 'C:\\dev\\shop-api', 'working', 'feature/tax-rounding', 42),
+      seedSession('docs-site', 'work', 'C:\\dev\\docs-site', 'idle', 'main', 95),
+      billing,
+      seedSession('experiments', 'codex-lab', 'C:\\dev\\experiments', 'stopped', 'main', 300),
+      seedSession('pwsh', null, 'C:\\dev\\shop-api', 'idle', 'feature/tax-rounding', 30),
+    ],
+    layout: null,
+    settings: { ...MOCK_DEFAULT_SETTINGS },
+  };
+}
+
+function storage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+type Listener = (payload: unknown) => void;
+
+interface Attachment {
+  sessionId: string;
+  channel: MockChannel;
+}
+
+export class MockBackend {
+  private state: Persisted;
+  private ptys = new Map<string, FakePty>();
+  private attachments = new Map<string, Attachment>();
+  private listeners = new Map<string, Set<Listener>>();
+  private encoder = new TextEncoder();
+  private pickIndex = 0;
+  private activityTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(private readonly options: MockOptions = {}) {
+    this.state = this.load();
+    for (const s of this.state.sessions) {
+      if (s.status !== 'stopped') this.spawn(s, s.status);
+    }
+    if (options.activity) {
+      this.activityTimer = setInterval(() => this.activity(), 25_000);
+    }
+  }
+
+  dispose(): void {
+    if (this.activityTimer) clearInterval(this.activityTimer);
+    for (const pty of this.ptys.values()) pty.kill();
+  }
+
+  // ---- events ---------------------------------------------------------------
+
+  listen(event: string, cb: Listener): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(cb);
+    return () => set.delete(cb);
+  }
+
+  private emit(event: string, payload: unknown): void {
+    setTimeout(() => {
+      for (const cb of this.listeners.get(event) ?? []) cb(payload);
+    }, 0);
+  }
+
+  // ---- persistence ----------------------------------------------------------
+
+  private load(): Persisted {
+    if (this.options.persist) {
+      const raw = storage()?.getItem(STORAGE_KEY);
+      if (raw) {
+        try {
+          return JSON.parse(raw) as Persisted;
+        } catch {
+          // fall through to a fresh seed
+        }
+      }
+    }
+    return seed();
+  }
+
+  private save(): void {
+    if (!this.options.persist) return;
+    storage()?.setItem(STORAGE_KEY, JSON.stringify(this.state));
+  }
+
+  // ---- helpers --------------------------------------------------------------
+
+  private session(id: string): Session {
+    const s = this.state.sessions.find((x) => x.id === id);
+    if (!s)
+      throw err('session_not_found', 'That session no longer exists. Refresh the session list.');
+    return s;
+  }
+
+  private findProfile(name: string): Profile {
+    const p = this.state.profiles.find((x) => x.name === name);
+    if (!p) throw err('profile_not_found', `No account named "${name}".`);
+    return p;
+  }
+
+  private setStatus(session: Session, status: SessionStatus): void {
+    if (session.status === status) return;
+    session.status = status;
+    this.save();
+    this.emit(EVENTS.sessionStatus, { id: session.id, status });
+  }
+
+  private spawn(session: Session, initial: SessionStatus): void {
+    const prof = session.profile
+      ? this.state.profiles.find((p) => p.name === session.profile)
+      : undefined;
+    const kind =
+      session.profile && prof
+        ? {
+            kind: 'agent' as const,
+            agent: prof.agent.type === 'custom' ? prof.agent.command : prof.agent.type,
+            profile: prof.name,
+          }
+        : { kind: 'shell' as const, shell: ENV.defaultShell };
+    const pty = new FakePty(
+      session.cwd,
+      kind,
+      {
+        setStatus: (status) => this.setStatus(session, status),
+        exited: () => this.processExited(session.id),
+      },
+      initial,
+    );
+    this.ptys.set(session.id, pty);
+  }
+
+  private processExited(sessionId: string): void {
+    this.ptys.delete(sessionId);
+    for (const [attachId, att] of this.attachments) {
+      if (att.sessionId === sessionId) {
+        this.attachments.delete(attachId);
+        this.emit(EVENTS.ptyExit, { attachId });
+      }
+    }
+    const s = this.state.sessions.find((x) => x.id === sessionId);
+    if (s) this.setStatus(s, 'stopped');
+  }
+
+  private uniqueName(base: string): string {
+    const taken = new Set(this.state.sessions.map((s) => s.name));
+    if (!taken.has(base)) return base;
+    for (let i = 2; ; i++) {
+      const candidate = `${base}-${i}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+  }
+
+  private gitInfoFor(path: string): GitInfo {
+    const m = /^([A-Za-z]:\\dev\\[^\\]+)/.exec(path);
+    if (!m?.[1]) return { isRepo: false, branch: null, root: null };
+    return { isRepo: true, branch: path.includes('experiments') ? 'main' : 'main', root: m[1] };
+  }
+
+  private activity(): void {
+    const idle = this.state.sessions.filter((s) => s.profile && s.status === 'idle');
+    const pick = idle[Math.floor(Math.random() * idle.length)];
+    if (pick) this.ptys.get(pick.id)?.autoRun();
+  }
+
+  // ---- commands -------------------------------------------------------------
+
+  async handle(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    const latency = this.options.latency ?? 0;
+    if (latency > 0) await new Promise((r) => setTimeout(r, latency));
+    const str = (key: string): string => {
+      const v = args[key];
+      if (typeof v !== 'string') throw err('internal', `Missing argument "${key}" for ${cmd}.`);
+      return v;
+    };
+    const optStr = (key: string): string | null => {
+      const v = args[key];
+      return typeof v === 'string' && v.length > 0 ? v : null;
+    };
+    const num = (key: string): number => {
+      const v = args[key];
+      return typeof v === 'number' ? v : 0;
+    };
+
+    switch (cmd) {
+      case 'profiles_list':
+        return structuredClone(this.state.profiles);
+
+      case 'profile_add': {
+        const name = str('name');
+        if (!PROFILE_NAME_RE.test(name)) {
+          throw err(
+            'invalid_name',
+            'Account names may use letters, digits, "-" and "_" (up to 32 characters).',
+          );
+        }
+        if (this.state.profiles.some((p) => p.name === name)) {
+          throw err(
+            'profile_exists',
+            `An account named "${name}" already exists. Pick another name.`,
+          );
+        }
+        const p = profile(name, args.agent as AgentKind, str('color'));
+        this.state.profiles.push(p);
+        this.save();
+        return structuredClone(p);
+      }
+
+      case 'profile_rename': {
+        const name = str('name');
+        const newName = str('newName');
+        const p = this.findProfile(name);
+        if (!PROFILE_NAME_RE.test(newName)) {
+          throw err(
+            'invalid_name',
+            'Account names may use letters, digits, "-" and "_" (up to 32 characters).',
+          );
+        }
+        if (name !== newName && this.state.profiles.some((x) => x.name === newName)) {
+          throw err(
+            'profile_exists',
+            `An account named "${newName}" already exists. Pick another name.`,
+          );
+        }
+        p.name = newName;
+        p.configDir = `${HOME}\\.agentdeck\\profiles\\${newName}`;
+        for (const s of this.state.sessions) if (s.profile === name) s.profile = newName;
+        this.save();
+        this.emit(EVENTS.sessionsChanged, null);
+        return structuredClone(p);
+      }
+
+      case 'profile_delete': {
+        const name = str('name');
+        this.findProfile(name);
+        this.state.profiles = this.state.profiles.filter((p) => p.name !== name);
+        this.save();
+        return null;
+      }
+
+      case 'sessions_list':
+        return structuredClone(this.state.sessions);
+
+      case 'session_create': {
+        const profName = optStr('profile');
+        const cwd = str('cwd');
+        const command = optStr('command');
+        const prof = profName ? this.findProfile(profName) : null;
+        if (prof && !command && prof.agent.type !== 'custom' && !ENV.agents[prof.agent.type]) {
+          throw err(
+            'agent_not_on_path',
+            `Could not find "${prof.agent.type}" on your PATH. Install it or set a command override.`,
+          );
+        }
+        const requested = optStr('name');
+        if (requested && this.state.sessions.some((s) => s.name === requested)) {
+          throw err('session_name_clash', `A session named "${requested}" already exists.`);
+        }
+        const name = requested ?? this.uniqueName(prof ? basename(cwd) : 'shell');
+        const git = this.gitInfoFor(cwd);
+        let worktree: Session['worktree'] = null;
+        let runCwd = cwd;
+        if (args.worktree === true) {
+          if (!git.isRepo || !git.root) {
+            throw err('not_a_git_repo', `${cwd} is not inside a git repository.`);
+          }
+          const path = `${parentDir(git.root)}\\${basename(git.root)}-${name}`;
+          worktree = { path, branch: `agentdeck/${name}`, repoRoot: git.root };
+          runCwd = path;
+        }
+        const s = seedSession(name, prof?.name ?? null, runCwd, 'idle', null, 0);
+        s.command = command;
+        s.worktree = worktree;
+        s.gitBranch = worktree ? worktree.branch : git.branch;
+        this.state.sessions.push(s);
+        this.spawn(s, 'idle');
+        this.save();
+        this.emit(EVENTS.sessionsChanged, null);
+        return structuredClone(s);
+      }
+
+      case 'session_stop': {
+        const s = this.session(str('id'));
+        const pty = this.ptys.get(s.id);
+        if (pty) {
+          pty.kill();
+          this.processExited(s.id);
+        }
+        this.setStatus(s, 'stopped');
+        return null;
+      }
+
+      case 'session_restart': {
+        const s = this.session(str('id'));
+        const old = this.ptys.get(s.id);
+        if (old) {
+          old.kill();
+          this.processExited(s.id);
+        }
+        this.spawn(s, 'idle');
+        this.setStatus(s, 'idle');
+        return structuredClone(s);
+      }
+
+      case 'session_rename': {
+        const s = this.session(str('id'));
+        const name = str('name').trim();
+        if (!name) throw err('invalid_name', 'Session names cannot be empty.');
+        if (this.state.sessions.some((x) => x.name === name && x.id !== s.id)) {
+          throw err('session_name_clash', `A session named "${name}" already exists.`);
+        }
+        s.name = name;
+        this.save();
+        this.emit(EVENTS.sessionsChanged, null);
+        return structuredClone(s);
+      }
+
+      case 'session_remove': {
+        const id = str('id');
+        this.session(id);
+        const pty = this.ptys.get(id);
+        if (pty) {
+          pty.kill();
+          this.processExited(id);
+        }
+        this.state.sessions = this.state.sessions.filter((s) => s.id !== id);
+        this.save();
+        this.emit(EVENTS.sessionsChanged, null);
+        return null;
+      }
+
+      case 'pty_attach': {
+        const s = this.session(str('sessionId'));
+        const pty = this.ptys.get(s.id);
+        if (!pty || !pty.alive) {
+          throw err('session_not_found', `Session "${s.name}" is not running. Restart it first.`);
+        }
+        const channel = args.onData as MockChannel;
+        const attachId = uuid();
+        this.attachments.set(attachId, { sessionId: s.id, channel });
+        pty.resize(num('cols'), num('rows'));
+        // Deliver asynchronously, like the real channel.
+        setTimeout(() => {
+          pty.subscribe(attachId, (text) => {
+            const bytes = this.encoder.encode(text);
+            channel.onmessage(
+              bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+            );
+          });
+        }, 0);
+        return attachId;
+      }
+
+      case 'pty_write': {
+        const att = this.attachments.get(str('attachId'));
+        if (!att) throw err('session_not_found', 'This terminal is no longer attached.');
+        this.ptys.get(att.sessionId)?.write(str('data'));
+        return null;
+      }
+
+      case 'pty_resize': {
+        const att = this.attachments.get(str('attachId'));
+        if (!att) throw err('session_not_found', 'This terminal is no longer attached.');
+        this.ptys.get(att.sessionId)?.resize(num('cols'), num('rows'));
+        return null;
+      }
+
+      case 'pty_detach': {
+        const attachId = str('attachId');
+        const att = this.attachments.get(attachId);
+        if (att) {
+          this.ptys.get(att.sessionId)?.unsubscribe(attachId);
+          this.attachments.delete(attachId);
+          this.emit(EVENTS.ptyExit, { attachId });
+        }
+        return null;
+      }
+
+      case 'layout_load':
+        return structuredClone(this.state.layout ?? null);
+
+      case 'layout_save':
+        this.state.layout = structuredClone(args.layout ?? null);
+        this.save();
+        return null;
+
+      case 'settings_get':
+        return { ...this.state.settings };
+
+      case 'settings_set':
+        this.state.settings = { ...(args.settings as Settings) };
+        this.save();
+        return null;
+
+      case 'env_check':
+        return structuredClone(ENV);
+
+      case 'git_info':
+        return this.gitInfoFor(str('path'));
+
+      case 'open_folder':
+        console.info('[mock] open_folder', str('path'));
+        return null;
+
+      case 'pick_folder': {
+        await new Promise((r) => setTimeout(r, 150));
+        const folder = PICK_FOLDERS[this.pickIndex++ % PICK_FOLDERS.length] ?? null;
+        return folder;
+      }
+
+      default:
+        throw err('not_implemented', `The mock does not implement "${cmd}".`);
+    }
+  }
+}
+
+/** Clear the persisted mock state (used by the `?mock-reset` URL flag). */
+export function resetMockStorage(): void {
+  storage()?.removeItem(STORAGE_KEY);
+}

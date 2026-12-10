@@ -1,0 +1,446 @@
+/**
+ * Registry of live xterm.js instances, keyed by session id.
+ *
+ * A terminal is created the first time its tab is shown and lives until its
+ * session leaves the layout (tab closed) or is removed. Hiding a tab or
+ * moving it to another group only re-parents the terminal's DOM element, so
+ * the attachment, scrollback and renderer survive. React components call
+ * `mount()` / the returned cleanup; nothing here depends on React.
+ */
+import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { Terminal } from '@xterm/xterm';
+import { create } from 'zustand';
+
+import { onPtyExit, ptyAttach, toAppError, type PtyAttachment } from '../ipc/api';
+import type { Settings } from '../ipc/types';
+import { registry as actions } from '../palette/registry';
+import { isMacPlatform } from '../palette/keys';
+import { SEARCH_COLORS, TERMINAL_THEMES } from './theme';
+
+export type TermPhase = 'new' | 'attaching' | 'attached' | 'ended';
+
+export interface TermUi {
+  phase: TermPhase;
+  searchOpen: boolean;
+  /** Message shown in the ended strip. */
+  message?: string;
+}
+
+interface TermUiStore {
+  terms: Record<string, TermUi>;
+}
+
+/** Per-terminal UI state for React (phase, search box). */
+export const useTermUiStore = create<TermUiStore>()(() => ({ terms: {} }));
+
+function setUi(sessionId: string, patch: Partial<TermUi>): void {
+  const terms = useTermUiStore.getState().terms;
+  const cur = terms[sessionId] ?? { phase: 'new', searchOpen: false };
+  useTermUiStore.setState({ terms: { ...terms, [sessionId]: { ...cur, ...patch } } });
+}
+
+function dropUi(sessionId: string): void {
+  const { [sessionId]: _gone, ...rest } = useTermUiStore.getState().terms;
+  useTermUiStore.setState({ terms: rest });
+}
+
+export interface TerminalHooks {
+  /** Current status of a session (to avoid attaching to stopped ones). */
+  isStopped: (sessionId: string) => boolean;
+  settings: () => Settings;
+  platform: () => string | null;
+  onError: (message: string) => void;
+  /** Right-click inside a terminal. */
+  onContextMenu: (sessionId: string, x: number, y: number) => void;
+}
+
+const RESIZE_DEBOUNCE_MS = 80;
+
+class TermEntry {
+  readonly term: Terminal;
+  readonly fit = new FitAddon();
+  readonly search = new SearchAddon({ highlightLimit: 2000 });
+  readonly element: HTMLDivElement;
+  private webgl: WebglAddon | null = null;
+  private opened = false;
+  private attachment: PtyAttachment | null = null;
+  private attachSeq = 0;
+  private sentSize = { cols: 0, rows: 0 };
+  private resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  private fitFrame = 0;
+  private observer: ResizeObserver | null = null;
+  private container: HTMLElement | null = null;
+  disposed = false;
+
+  constructor(
+    readonly sessionId: string,
+    private readonly hooks: TerminalHooks,
+  ) {
+    const s = hooks.settings();
+    const windows = hooks.platform() === 'windows';
+    this.term = new Terminal({
+      fontFamily: s.fontFamily,
+      fontSize: s.fontSize,
+      scrollback: s.scrollback,
+      theme: TERMINAL_THEMES[s.theme],
+      lineHeight: 1,
+      cursorBlink: true,
+      cursorStyle: 'block',
+      cursorInactiveStyle: 'outline',
+      drawBoldTextInBrightColors: true,
+      minimumContrastRatio: 4.5,
+      allowProposedApi: true,
+      macOptionIsMeta: false,
+      rightClickSelectsWord: false,
+      scrollOnUserInput: true,
+      ...(windows ? { windowsPty: { backend: 'conpty' as const } } : {}),
+    });
+    this.element = document.createElement('div');
+    this.element.className = 'term-host';
+    this.element.dataset.sessionId = sessionId;
+    this.term.loadAddon(this.fit);
+    this.term.loadAddon(this.search);
+    this.term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        event.preventDefault();
+        window.open(uri, '_blank', 'noopener');
+      }),
+    );
+    this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
+    this.term.onData((data) => {
+      this.attachment?.write(data).catch(() => undefined);
+    });
+    this.term.onBinary((data) => {
+      this.attachment?.write(data).catch(() => undefined);
+    });
+    this.element.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      hooks.onContextMenu(sessionId, e.clientX, e.clientY);
+    });
+    setUi(sessionId, { phase: 'new', searchOpen: false });
+  }
+
+  // ---- keyboard -----------------------------------------------------------
+
+  /** Return false to stop xterm from handling the event. */
+  private onKey(e: KeyboardEvent): boolean {
+    // App shortcuts bubble to the window handler untouched.
+    if (actions.isAppChord(e)) return false;
+    const mac = isMacPlatform();
+    const mod = mac ? e.metaKey : e.ctrlKey;
+    const key = e.code;
+    const plainMod = mod && !e.altKey && (mac ? !e.ctrlKey : !e.metaKey);
+
+    // Copy: Ctrl/Cmd+Shift+C, or Ctrl/Cmd+C with a selection.
+    if (plainMod && key === 'KeyC' && (e.shiftKey || this.term.hasSelection())) {
+      if (e.type === 'keydown') {
+        e.preventDefault();
+        this.copy();
+      }
+      return false;
+    }
+    // Paste: let the browser fire its native paste event into xterm's textarea.
+    if (plainMod && key === 'KeyV') return false;
+    if (plainMod && !e.shiftKey && key === 'KeyF') {
+      if (e.type === 'keydown') {
+        e.preventDefault();
+        setUi(this.sessionId, { searchOpen: true });
+      }
+      return false;
+    }
+    if (e.key === 'Escape' && e.type === 'keydown' && this.ui().searchOpen) {
+      this.closeSearch();
+      return false;
+    }
+    return true;
+  }
+
+  private ui(): TermUi {
+    return useTermUiStore.getState().terms[this.sessionId] ?? { phase: 'new', searchOpen: false };
+  }
+
+  copy(): void {
+    const text = this.term.getSelection();
+    if (!text) return;
+    navigator.clipboard
+      ?.writeText(text)
+      .catch(() => this.hooks.onError('Could not copy to the clipboard.'));
+    this.term.clearSelection();
+  }
+
+  async paste(): Promise<void> {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) this.term.paste(text);
+    } catch {
+      this.hooks.onError('Clipboard access was blocked. Use Ctrl+V to paste.');
+    }
+    this.term.focus();
+  }
+
+  // ---- mounting ---------------------------------------------------------------
+
+  mount(container: HTMLElement): () => void {
+    this.container = container;
+    container.appendChild(this.element);
+    if (!this.opened) {
+      this.term.open(this.element);
+      this.opened = true;
+      this.loadRenderer();
+    }
+    this.observer?.disconnect();
+    this.observer = new ResizeObserver(() => this.scheduleFit());
+    this.observer.observe(container);
+    this.fitNow();
+    this.term.refresh(0, this.term.rows - 1);
+    if (this.ui().phase === 'new') {
+      if (this.hooks.isStopped(this.sessionId)) {
+        setUi(this.sessionId, { phase: 'ended', message: 'This session has stopped.' });
+      } else {
+        void this.attach();
+      }
+    }
+    return () => {
+      if (this.container !== container) return;
+      this.observer?.disconnect();
+      this.observer = null;
+      this.container = null;
+      if (this.element.parentElement === container) container.removeChild(this.element);
+    };
+  }
+
+  private loadRenderer(): void {
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        // Fall back to the DOM renderer; it is slower but always works.
+        webgl.dispose();
+        if (this.webgl === webgl) this.webgl = null;
+      });
+      this.term.loadAddon(webgl);
+      this.webgl = webgl;
+    } catch {
+      this.webgl = null;
+    }
+  }
+
+  get mounted(): boolean {
+    return this.container !== null;
+  }
+
+  private scheduleFit(): void {
+    if (this.fitFrame) cancelAnimationFrame(this.fitFrame);
+    this.fitFrame = requestAnimationFrame(() => {
+      this.fitFrame = 0;
+      this.fitNow();
+    });
+  }
+
+  fitNow(): void {
+    if (this.disposed || !this.container || !this.element.isConnected) return;
+    const { clientWidth, clientHeight } = this.container;
+    if (clientWidth < 20 || clientHeight < 20) return;
+    try {
+      const dims = this.fit.proposeDimensions();
+      if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return;
+      const cols = Math.max(2, dims.cols);
+      const rows = Math.max(1, dims.rows);
+      if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
+    } catch {
+      return;
+    }
+    this.queueRemoteResize();
+  }
+
+  private queueRemoteResize(): void {
+    if (!this.attachment) return;
+    const { cols, rows } = this.term;
+    if (cols === this.sentSize.cols && rows === this.sentSize.rows) return;
+    if (this.resizeTimer) clearTimeout(this.resizeTimer);
+    this.resizeTimer = setTimeout(() => {
+      this.resizeTimer = null;
+      const att = this.attachment;
+      if (!att) return;
+      const size = { cols: this.term.cols, rows: this.term.rows };
+      this.sentSize = size;
+      att.resize(size.cols, size.rows).catch(() => undefined);
+    }, RESIZE_DEBOUNCE_MS);
+  }
+
+  // ---- attachment -----------------------------------------------------------
+
+  async attach(): Promise<void> {
+    const seq = ++this.attachSeq;
+    setUi(this.sessionId, { phase: 'attaching', message: undefined });
+    try {
+      const { cols, rows } = this.term;
+      const att = await ptyAttach(this.sessionId, cols, rows, (bytes) => {
+        if (seq === this.attachSeq && !this.disposed) this.term.write(bytes);
+      });
+      if (seq !== this.attachSeq || this.disposed) {
+        att.detach().catch(() => undefined);
+        return;
+      }
+      this.attachment = att;
+      this.sentSize = { cols, rows };
+      setUi(this.sessionId, { phase: 'attached' });
+      this.queueRemoteResize();
+    } catch (err) {
+      if (seq !== this.attachSeq || this.disposed) return;
+      const e = toAppError(err);
+      setUi(this.sessionId, { phase: 'ended', message: e.message });
+    }
+  }
+
+  ownsAttach(attachId: string): boolean {
+    return this.attachment?.attachId === attachId;
+  }
+
+  /** The stream ended (process exit or detach from elsewhere). */
+  markEnded(message = 'Session ended.'): void {
+    this.attachSeq++;
+    this.attachment = null;
+    if (this.ui().phase !== 'ended') setUi(this.sessionId, { phase: 'ended', message });
+  }
+
+  /** Reattach after a restart. */
+  reattach(): void {
+    if (this.ui().phase !== 'ended') return;
+    this.term.write('\r\n\x1b[2m--- session restarted ---\x1b[0m\r\n');
+    void this.attach();
+  }
+
+  // ---- search -----------------------------------------------------------------
+
+  searchOptions(theme: Settings['theme'], opts: Partial<ISearchOptions>): ISearchOptions {
+    const c = SEARCH_COLORS[theme];
+    return {
+      ...opts,
+      decorations: {
+        matchBackground: c.match,
+        matchOverviewRuler: c.ruler,
+        activeMatchBackground: c.active,
+        activeMatchBorder: c.activeBorder,
+        activeMatchColorOverviewRuler: c.ruler,
+      },
+    };
+  }
+
+  closeSearch(): void {
+    this.search.clearDecorations();
+    setUi(this.sessionId, { searchOpen: false });
+    this.term.focus();
+  }
+
+  // ---- settings -------------------------------------------------------------
+
+  applySettings(s: Settings): void {
+    const o = this.term.options;
+    if (o.fontFamily !== s.fontFamily) o.fontFamily = s.fontFamily;
+    if (o.fontSize !== s.fontSize) o.fontSize = s.fontSize;
+    if (o.scrollback !== s.scrollback) o.scrollback = s.scrollback;
+    o.theme = TERMINAL_THEMES[s.theme];
+    this.scheduleFit();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.attachSeq++;
+    const att = this.attachment;
+    this.attachment = null;
+    att?.detach().catch(() => undefined);
+    if (this.resizeTimer) clearTimeout(this.resizeTimer);
+    if (this.fitFrame) cancelAnimationFrame(this.fitFrame);
+    this.observer?.disconnect();
+    this.element.remove();
+    this.webgl = null;
+    this.term.dispose();
+    dropUi(this.sessionId);
+  }
+}
+
+class TerminalRegistry {
+  private entries = new Map<string, TermEntry>();
+  private hooks: TerminalHooks | null = null;
+  private exitListening = false;
+
+  /** Must be called once before the first mount. */
+  init(hooks: TerminalHooks): void {
+    this.hooks = hooks;
+    if (!this.exitListening) {
+      this.exitListening = true;
+      onPtyExit(({ attachId }) => {
+        for (const entry of this.entries.values()) {
+          if (entry.ownsAttach(attachId)) entry.markEnded();
+        }
+      }).catch((err: unknown) => console.warn('listen pty-exit failed', err));
+    }
+  }
+
+  private entry(sessionId: string): TermEntry {
+    let e = this.entries.get(sessionId);
+    if (!e) {
+      if (!this.hooks) throw new Error('terminal registry used before init()');
+      e = new TermEntry(sessionId, this.hooks);
+      this.entries.set(sessionId, e);
+    }
+    return e;
+  }
+
+  get(sessionId: string): TermEntry | undefined {
+    return this.entries.get(sessionId);
+  }
+
+  has(sessionId: string): boolean {
+    return this.entries.has(sessionId);
+  }
+
+  ids(): string[] {
+    return [...this.entries.keys()];
+  }
+
+  mount(sessionId: string, container: HTMLElement): () => void {
+    return this.entry(sessionId).mount(container);
+  }
+
+  focus(sessionId: string): void {
+    const e = this.entries.get(sessionId);
+    if (e?.mounted) e.term.focus();
+  }
+
+  dispose(sessionId: string): void {
+    this.entries.get(sessionId)?.dispose();
+    this.entries.delete(sessionId);
+  }
+
+  /** Dispose every terminal whose session is not in `keep`. */
+  retain(keep: ReadonlySet<string>): void {
+    for (const id of [...this.entries.keys()]) if (!keep.has(id)) this.dispose(id);
+  }
+
+  /** React to a session status change (stopped, or running again after a restart). */
+  statusChanged(sessionId: string, stopped: boolean): void {
+    const e = this.entries.get(sessionId);
+    if (!e) return;
+    if (stopped) e.markEnded('Session ended.');
+    else e.reattach();
+  }
+
+  applySettings(s: Settings): void {
+    for (const e of this.entries.values()) e.applySettings(s);
+  }
+
+  refitAll(): void {
+    for (const e of this.entries.values()) e.fitNow();
+  }
+
+  openSearch(sessionId: string): void {
+    if (this.entries.has(sessionId)) setUi(sessionId, { searchOpen: true });
+  }
+}
+
+export const terminals = new TerminalRegistry();

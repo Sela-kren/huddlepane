@@ -1,29 +1,111 @@
 import { create } from 'zustand';
 
-import type { EnvInfo } from '../ipc/types';
+import type { EnvInfo, Profile } from '../ipc/types';
 
-export type ActivityView = 'sessions' | 'profiles' | 'settings';
-
-interface UiState {
-  sidebarVisible: boolean;
-  activeView: ActivityView;
-  env: EnvInfo | null;
-  toggleSidebar: () => void;
-  /** Selecting the active view again toggles the sidebar, like VS Code. */
-  selectView: (view: ActivityView) => void;
-  setEnv: (env: EnvInfo) => void;
+export interface MenuItem {
+  id: string;
+  label: string;
+  icon?: string;
+  shortcut?: string;
+  disabled?: boolean;
+  danger?: boolean;
+  run: () => void;
 }
 
-export const useUiStore = create<UiState>()((set) => ({
-  sidebarVisible: true,
-  activeView: 'sessions',
+export type MenuEntry = MenuItem | 'separator';
+
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  items: MenuEntry[];
+  /** Element to refocus when the menu closes. */
+  returnFocus?: HTMLElement | null;
+}
+
+export interface NewSessionPreset {
+  profile?: string | null;
+  cwd?: string;
+}
+
+export type DialogState =
+  | { kind: 'newSession'; preset?: NewSessionPreset }
+  | { kind: 'addAccount' }
+  | { kind: 'accountAdded'; profile: Profile }
+  | {
+      kind: 'confirm';
+      title: string;
+      message: string;
+      detail?: string;
+      confirmLabel: string;
+      danger?: boolean;
+      onConfirm: () => void | Promise<void>;
+    };
+
+export type ToastKind = 'info' | 'warning' | 'error';
+
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  message: string;
+  detail?: string;
+  actions?: ToastAction[];
+  /** Auto-dismiss after ms; 0 keeps it until dismissed. */
+  timeout: number;
+  /** Toasts with the same key replace each other. */
+  key?: string;
+}
+
+export type RenameTarget = { kind: 'session'; id: string } | { kind: 'account'; id: string };
+
+interface UiState {
+  env: EnvInfo | null;
+  paletteOpen: boolean;
+  paletteInitial: string;
+  dialog: DialogState | null;
+  menu: ContextMenuState | null;
+  toasts: Toast[];
+  renaming: RenameTarget | null;
+  setEnv: (env: EnvInfo) => void;
+  openPalette: (initial?: string) => void;
+  closePalette: () => void;
+  openDialog: (d: DialogState) => void;
+  closeDialog: () => void;
+  openMenu: (m: ContextMenuState) => void;
+  closeMenu: () => void;
+  pushToast: (t: Omit<Toast, 'id' | 'timeout'> & { timeout?: number }) => number;
+  dismissToast: (id: number) => void;
+  setRenaming: (t: RenameTarget | null) => void;
+}
+
+let toastSeq = 0;
+
+export const useUiStore = create<UiState>()((set, get) => ({
   env: null,
-  toggleSidebar: () => set((s) => ({ sidebarVisible: !s.sidebarVisible })),
-  selectView: (view) =>
-    set((s) =>
-      s.activeView === view
-        ? { sidebarVisible: !s.sidebarVisible }
-        : { activeView: view, sidebarVisible: true },
-    ),
+  paletteOpen: false,
+  paletteInitial: '',
+  dialog: null,
+  menu: null,
+  toasts: [],
+  renaming: null,
   setEnv: (env) => set({ env }),
+  openPalette: (initial = '') => set({ paletteOpen: true, paletteInitial: initial, menu: null }),
+  closePalette: () => set({ paletteOpen: false }),
+  openDialog: (dialog) => set({ dialog, paletteOpen: false, menu: null }),
+  closeDialog: () => set({ dialog: null }),
+  openMenu: (menu) => set({ menu }),
+  closeMenu: () => set({ menu: null }),
+  pushToast: (t) => {
+    const id = ++toastSeq;
+    const toast: Toast = { timeout: t.kind === 'error' ? 10000 : 6000, ...t, id };
+    const rest = t.key ? get().toasts.filter((x) => x.key !== t.key) : get().toasts;
+    set({ toasts: [...rest, toast].slice(-5) });
+    return id;
+  },
+  dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+  setRenaming: (renaming) => set({ renaming }),
 }));

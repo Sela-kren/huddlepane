@@ -1,6 +1,7 @@
 /**
  * Default keyboard shortcuts. Single source for the command palette, the
  * key handler and the README table. `other` = Windows/Linux, `mac` = macOS.
+ * `Alt+Arrow` is shorthand for the four `pane.focus*` bindings below it.
  */
 export interface Keybinding {
   id: string;
@@ -21,4 +22,24 @@ export const KEYBINDINGS: readonly Keybinding[] = [
   { id: 'pane.maximize', title: 'Maximize pane', other: 'Ctrl+Shift+M', mac: 'Cmd+Shift+M' },
   { id: 'palette.open', title: 'Command palette', other: 'Ctrl+Shift+P', mac: 'Cmd+Shift+P' },
   { id: 'sidebar.toggle', title: 'Toggle sidebar', other: 'Ctrl+B', mac: 'Cmd+B' },
+];
+
+/** Bindings that are expanded from the shorthand rows above. */
+export const EXTRA_KEYBINDINGS: readonly Keybinding[] = [
+  { id: 'pane.focusLeft', title: 'Focus pane left', other: 'Alt+Left', mac: 'Alt+Left' },
+  { id: 'pane.focusRight', title: 'Focus pane right', other: 'Alt+Right', mac: 'Alt+Right' },
+  { id: 'pane.focusUp', title: 'Focus pane above', other: 'Alt+Up', mac: 'Alt+Up' },
+  { id: 'pane.focusDown', title: 'Focus pane below', other: 'Alt+Down', mac: 'Alt+Down' },
+  ...Array.from({ length: 9 }, (_, i) => ({
+    id: `tab.focus${i + 1}`,
+    title: `Focus tab ${i + 1}`,
+    other: `Ctrl+${i + 1}`,
+    mac: `Cmd+${i + 1}`,
+  })),
+];
+
+/** Every concrete binding (shorthand rows excluded). */
+export const ALL_KEYBINDINGS: readonly Keybinding[] = [
+  ...KEYBINDINGS.filter((k) => k.other !== 'Alt+Arrow'),
+  ...EXTRA_KEYBINDINGS,
 ];
