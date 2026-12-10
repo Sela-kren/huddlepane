@@ -148,9 +148,15 @@ mod tests {
             std::process::Command::new("sleep").arg("1").spawn()
         }
         .unwrap();
-        assert!(!wait_for_exit(child.id(), Duration::from_millis(100)));
-        assert!(wait_for_exit(child.id(), Duration::from_secs(10)));
-        let _ = child.wait();
+        let pid = child.id();
+        assert!(!wait_for_exit(pid, Duration::from_millis(100)));
+        // On Unix an exited child stays a zombie (and `kill(pid, 0)` keeps
+        // succeeding) until its parent reaps it. In production the waiter is
+        // never the parent; here it is, so reap on another thread, as
+        // `spawn_detached_host` does.
+        let reaper = std::thread::spawn(move || child.wait());
+        assert!(wait_for_exit(pid, Duration::from_secs(10)));
+        let _ = reaper.join();
     }
 
     #[test]
