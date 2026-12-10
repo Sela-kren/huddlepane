@@ -112,6 +112,18 @@ pub trait PtyBackend: Send + Sync {
     fn spawn(&self, spec: &PtySpawn) -> AppResult<Box<dyn PtyHandle>>;
 }
 
+/// On Windows, write a path-like program with backslashes. The program is
+/// the first word of the command line and cmd.exe scans its whole command
+/// line for `/x` switches, so `C:/Windows/System32/cmd.exe /c ...` fails
+/// with "The syntax of the command is incorrect".
+fn native_program(program: &str) -> String {
+    if cfg!(windows) && (program.contains('\\') || program.contains(':')) {
+        program.replace('/', "\\")
+    } else {
+        program.to_string()
+    }
+}
+
 /// `portable-pty` backed implementation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PortablePtyBackend;
@@ -124,7 +136,7 @@ impl PtyBackend for PortablePtyBackend {
         let pair = pty_system
             .openpty(spec.size.into())
             .map_err(|e| AppError::io(format!("Could not open a terminal: {e:#}.")))?;
-        let mut cmd = CommandBuilder::new(&spec.program);
+        let mut cmd = CommandBuilder::new(native_program(&spec.program));
         cmd.args(&spec.args);
         for key in &spec.env_remove {
             cmd.env_remove(key);
@@ -443,6 +455,17 @@ mod tests {
                 rows: 40
             }
         );
+    }
+
+    #[test]
+    fn program_paths_are_native() {
+        if cfg!(windows) {
+            assert_eq!(native_program("C:/Windows/cmd.exe"), "C:\\Windows\\cmd.exe");
+            assert_eq!(native_program("a\\b/c.exe"), "a\\b\\c.exe");
+        } else {
+            assert_eq!(native_program("C:/x"), "C:/x");
+        }
+        assert_eq!(native_program("claude"), "claude");
     }
 
     #[test]
