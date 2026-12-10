@@ -959,6 +959,7 @@ impl Core {
                     // on its own. Removed already = an explicit detach.
                     let stream = lock(&inner.attachments).remove(&id);
                     if let Some(mut stream) = stream {
+                        tracing::debug!("attachment {id} ended by itself");
                         let _ = stream.detach();
                         inner.events.pty_exit(&PtyExitEvent { attach_id: id });
                     }

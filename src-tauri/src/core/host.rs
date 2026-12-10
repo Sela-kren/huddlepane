@@ -276,6 +276,14 @@ pub const DEFAULT_IDLE_SECS: u64 = 600;
 /// Output within this window after input is treated as echo, not activity.
 const ECHO_WINDOW_MS: i64 = 250;
 
+/// A client must complete the `hello` handshake within this time. After
+/// that, connections may stay idle forever (an attached terminal where
+/// nobody types for an hour is normal).
+#[cfg(not(test))]
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(300);
+
 /// Queue depth (chunks) per attachment. A client that falls this far behind
 /// is disconnected; it can re-attach and gets the replay.
 const SUB_QUEUE: usize = 4096;
@@ -859,7 +867,7 @@ fn err_msg(req_id: Option<u64>, error: AppError) -> HostMsg {
 
 fn handle_conn(state: Arc<HostState>, stream: TcpStream) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream.try_clone()?;
@@ -913,6 +921,11 @@ fn handle_conn(state: Arc<HostState>, stream: TcpStream) -> io::Result<()> {
             version: env!("CARGO_PKG_VERSION").to_string(),
         },
     )?;
+    // Clear the handshake timeout on the handle that reads. On Windows a
+    // cloned socket handle keeps its own SO_RCVTIMEO, so clearing it on
+    // `stream` alone left a 10 s timeout on `reader`: every attachment
+    // whose user did not type for 10 s was disconnected.
+    reader.get_ref().set_read_timeout(None)?;
     stream.set_read_timeout(None)?;
 
     loop {
@@ -1576,6 +1589,25 @@ mod tests {
             read_host_info(&paths).unwrap().is_none(),
             "host.json removed"
         );
+    }
+
+    /// Regression: the handshake read timeout must not apply after `hello`.
+    /// It used to stay on the reading handle (Windows), so idle control and
+    /// attach connections were dropped after 10 s.
+    #[test]
+    fn idle_connection_survives_handshake_timeout() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let paths = AppPaths::at(tmp.path());
+        let pty = Arc::new(super::super::pty::MockPtyBackend::new(b""));
+        let host = HostThread::start(&paths, pty, HostOptions::default()).unwrap();
+        let (mut c, msg) = connect(&host.info, &host.info.token);
+        assert!(matches!(msg, HostMsg::HelloOk { .. }));
+        std::thread::sleep(HANDSHAKE_TIMEOUT * 3);
+        assert!(matches!(
+            request(&mut c, ClientMsg::List { req_id: 1 }),
+            HostMsg::Sessions { req_id: 1, .. }
+        ));
+        host.stop();
     }
 
     #[test]

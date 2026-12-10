@@ -229,6 +229,10 @@ class TermEntry {
     }
   }
 
+  get hasWebgl(): boolean {
+    return this.webgl !== null;
+  }
+
   get mounted(): boolean {
     return this.container !== null;
   }
@@ -469,3 +473,37 @@ class TerminalRegistry {
 }
 
 export const terminals = new TerminalRegistry();
+
+/**
+ * Test hook: with `localStorage['agentdeck.debug'] === '1'` (set by an
+ * automation script), expose a read-only view of the terminals so end-to-end
+ * tests can read buffers and renderer state. Off by default.
+ */
+function installDebugHook(): void {
+  try {
+    if (typeof window === 'undefined' || localStorage.getItem('agentdeck.debug') !== '1') return;
+  } catch {
+    return;
+  }
+  (window as unknown as Record<string, unknown>).__agentdeck = {
+    ids: () => terminals.ids(),
+    info: (id: string) => {
+      const e = terminals.get(id);
+      if (!e) return null;
+      const buf = e.term.buffer.active;
+      const lines: string[] = [];
+      for (let i = 0; i < buf.length; i++)
+        lines.push(buf.getLine(i)?.translateToString(true) ?? '');
+      return {
+        cols: e.term.cols,
+        rows: e.term.rows,
+        webgl: e.hasWebgl,
+        phase: useTermUiStore.getState().terms[id]?.phase,
+        cursorY: buf.cursorY,
+        baseY: buf.baseY,
+        lines,
+      };
+    },
+  };
+}
+installDebugHook();
