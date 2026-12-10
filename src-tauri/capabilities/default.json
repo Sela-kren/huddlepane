@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions for the main window. App commands (profiles_list, pty_attach, pick_folder, ...) are allowed by default. The frontend never calls plugin commands directly (dialog and opener are used from Rust), so only core permissions (events, channels, window) are granted.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

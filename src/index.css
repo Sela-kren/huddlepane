@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+@import '@xterm/xterm/css/xterm.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-deck-bg: #1e1e1e;
+  --color-deck-panel: #252526;
+  --color-deck-bar: #333333;
+  --color-deck-border: #3c3c3c;
+  --color-deck-fg: #cccccc;
+  --color-deck-muted: #8b8b8b;
+  --color-deck-accent: #d97757;
+  --font-mono: 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--color-deck-bg);
+  color: var(--color-deck-fg);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  font-size: 13px;
+  user-select: none;
+}

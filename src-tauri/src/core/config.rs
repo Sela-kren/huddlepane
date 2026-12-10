@@ -1,0 +1,199 @@
+//! On-disk locations and user settings.
+//!
+//! Everything AgentDeck owns lives under one data root, `~/.agentdeck/`
+//! (overridable with the `AGENTDECK_HOME` env var, used by tests):
+//!
+//! ```text
+//! ~/.agentdeck/
+//!   config.toml            Settings (this module)
+//!   layout.json            Opaque layout blob saved by the frontend
+//!   sessions.json          Session metadata (id, name, profile, cwd, ...)
+//!   host.json              Native host discovery: { port, token, pid }
+//!   profiles/<name>/       Per-profile agent config dir (CLAUDE_CONFIG_DIR)
+//!   profiles/<name>/agentdeck-profile.toml   AgentDeck's own profile metadata
+//!   status/<session>.json  Written by `agentdeck hook`, watched by the GUI
+//!   logs/                  tracing output
+//! ```
+//!
+//! The app never reads, copies or logs the agent's own files inside a
+//! profile dir (credentials live there). It only creates the dir and points
+//! the agent at it through an env var.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::error::{AppError, AppResult};
+
+/// Env var that overrides the data root (tests, portable installs).
+pub const HOME_ENV: &str = "AGENTDECK_HOME";
+
+/// Resolved filesystem layout. Construct once at startup and share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    pub root: PathBuf,
+}
+
+impl AppPaths {
+    /// Resolve the data root: `$AGENTDECK_HOME` or `~/.agentdeck`.
+    pub fn resolve() -> AppResult<Self> {
+        if let Some(custom) = std::env::var_os(HOME_ENV) {
+            return Ok(Self::at(PathBuf::from(custom)));
+        }
+        let base = directories::BaseDirs::new().ok_or_else(|| {
+            AppError::internal("Could not determine your home directory. Set AGENTDECK_HOME.")
+        })?;
+        Ok(Self::at(base.home_dir().join(".agentdeck")))
+    }
+
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.root.join("config.toml")
+    }
+    pub fn layout_file(&self) -> PathBuf {
+        self.root.join("layout.json")
+    }
+    pub fn sessions_file(&self) -> PathBuf {
+        self.root.join("sessions.json")
+    }
+    pub fn host_file(&self) -> PathBuf {
+        self.root.join("host.json")
+    }
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.root.join("profiles")
+    }
+    pub fn profile_dir(&self, name: &str) -> PathBuf {
+        self.profiles_dir().join(name)
+    }
+    pub fn status_dir(&self) -> PathBuf {
+        self.root.join("status")
+    }
+    pub fn status_file(&self, session_id: &str) -> PathBuf {
+        self.status_dir().join(format!("{session_id}.json"))
+    }
+    pub fn logs_dir(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
+    /// Create the root and the standard subdirectories if missing.
+    pub fn ensure(&self) -> AppResult<()> {
+        for dir in [
+            self.root.clone(),
+            self.profiles_dir(),
+            self.status_dir(),
+            self.logs_dir(),
+        ] {
+            std::fs::create_dir_all(&dir)?;
+        }
+        Ok(())
+    }
+}
+
+/// UI theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// Which persistence backend the user wants. `Auto` picks tmux when it is on
+/// PATH (macOS/Linux) and the native host otherwise (always on Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackendPreference {
+    #[default]
+    Auto,
+    Tmux,
+    Native,
+}
+
+/// User settings, persisted as TOML in `config.toml`, exchanged with the
+/// frontend as camelCase JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub theme: Theme,
+    pub backend: BackendPreference,
+    pub font_size: u16,
+    pub font_family: String,
+    /// Terminal scrollback lines kept by xterm.js in the frontend.
+    pub scrollback: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            backend: BackendPreference::Auto,
+            font_size: 14,
+            font_family: "Cascadia Code, Menlo, Consolas, \"DejaVu Sans Mono\", monospace"
+                .to_string(),
+            scrollback: 10_000,
+        }
+    }
+}
+
+impl Settings {
+    /// Load settings from `path`, falling back to defaults when the file is
+    /// missing. Unknown keys are ignored, missing keys take defaults.
+    pub fn load(path: &Path) -> AppResult<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(toml::from_str(&text)?),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Write settings to `path` as TOML.
+    pub fn save(&self, path: &Path) -> AppResult<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, toml::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_json_shape() {
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(json["theme"], "dark");
+        assert_eq!(json["backend"], "auto");
+        assert!(json["fontSize"].is_number());
+        assert!(json["fontFamily"].is_string());
+        assert!(json["scrollback"].is_number());
+    }
+
+    #[test]
+    fn settings_toml_roundtrip() {
+        let s = Settings {
+            backend: BackendPreference::Native,
+            ..Settings::default()
+        };
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s, back);
+    }
+
+    #[test]
+    fn paths_layout() {
+        let p = AppPaths::at("/x");
+        assert_eq!(
+            p.status_file("abc"),
+            PathBuf::from("/x").join("status").join("abc.json")
+        );
+        assert_eq!(
+            p.profile_dir("work"),
+            PathBuf::from("/x").join("profiles").join("work")
+        );
+    }
+}
