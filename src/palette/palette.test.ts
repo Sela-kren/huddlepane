@@ -118,6 +118,9 @@ describe('keys', () => {
     expect(matchKeybinding(key('KeyB', { ctrlKey: true }), ALL_KEYBINDINGS, false)).toBe(
       'sidebar.toggle',
     );
+    expect(
+      matchKeybinding(key('KeyA', { ctrlKey: true, shiftKey: true }), ALL_KEYBINDINGS, false),
+    ).toBe('account.add');
     expect(matchKeybinding(key('KeyC', { ctrlKey: true }), ALL_KEYBINDINGS, false)).toBeUndefined();
   });
 
