@@ -1,0 +1,143 @@
+# AgentDeck
+
+Tabbed, split-pane terminals for running several coding agents side by side.
+
+<!-- TODO: replace this placeholder with a screenshot or GIF (docs/screenshot.png) once the workspace UI lands. -->
+
+> _Screenshot / GIF coming soon._
+
+> **Status:** early development (Milestone 1). Expect breaking changes.
+
+## What it is
+
+AgentDeck is a desktop app that looks and feels like VS Code, except the workspace is made of terminals. Each terminal tab runs a **session**: Claude Code, Codex, Gemini CLI, Aider, a custom command, or a plain shell. Tabs can be split right or down, dragged between groups and maximized.
+
+The main use case is running several **Claude Code accounts** at the same time. Each account is a **profile** with its own config directory, `~/.agentdeck/profiles/<name>/`. When AgentDeck starts Claude for a profile it sets `CLAUDE_CONFIG_DIR` to that directory, so every account keeps its own login, settings and history.
+
+Highlights:
+
+- Tabs and split panes, command palette, keyboard-first.
+- One profile per account, color coded, for Claude Code, Codex, Gemini CLI, Aider or any custom command.
+- Sessions keep running when you close the window. Reopen AgentDeck and reattach where you left off.
+- Live status per session (working, waiting for you, idle, stopped) from Claude Code hooks.
+- Optional git worktree per session, so parallel agents do not step on each other.
+- Works on Windows, macOS and Linux as a normal installed app. Nothing else to install.
+
+## Install
+
+### Prebuilt installers
+
+Download the latest release from the [Releases page](https://github.com/agentdeck/agentdeck/releases):
+
+| OS      | File                                                                    |
+| ------- | ----------------------------------------------------------------------- |
+| Windows | `AgentDeck_<version>_x64-setup.exe` (per-user, no admin rights needed)  |
+| macOS   | `AgentDeck_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel) |
+| Linux   | `AgentDeck_<version>_amd64.AppImage` or `agentdeck_<version>_amd64.deb` |
+
+The Windows installer bundles the WebView2 bootstrapper, so it works on a clean machine. Early builds are not code signed yet; your OS may show a warning on first launch.
+
+You still need the agents themselves (for example `npm install -g @anthropic-ai/claude-code`). AgentDeck shows which agents it found on your PATH.
+
+### Build from source
+
+Prerequisites on every OS:
+
+- [Node.js](https://nodejs.org/) 20.19+ or 22.12+ with npm
+- [Rust](https://rustup.rs/) stable (via rustup)
+
+Per OS:
+
+- **Windows:** Microsoft C++ Build Tools ("Desktop development with C++") and WebView2 (preinstalled on Windows 10/11).
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+- **Linux (Debian/Ubuntu):**
+
+  ```sh
+  sudo apt update
+  sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+    libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+  ```
+
+  Other distributions: see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+Then:
+
+```sh
+git clone https://github.com/agentdeck/agentdeck.git
+cd agentdeck
+npm install
+npm run tauri dev      # run in development
+npm run tauri build    # build installers into src-tauri/target/release/bundle
+```
+
+## First-time login per account
+
+1. Open the Profiles view and add a profile, for example `work` with agent **Claude**.
+2. Start a new session with that profile (Ctrl/Cmd+Shift+N).
+3. In the Claude Code prompt run `/login` and sign in with that account.
+
+Do this once per profile. The login is stored by Claude Code inside that profile's directory. AgentDeck itself never reads, copies or logs credential files; it only points the agent at the directory through an environment variable.
+
+## How persistence works
+
+Sessions run independently of the window. AgentDeck picks one of two backends (Settings, `backend = "auto" | "tmux" | "native"`, default `auto`):
+
+- **tmux** (macOS and Linux, when `tmux` is on your PATH). Every session is a tmux session named `agentdeck-<...>`. You can even attach to it from a regular terminal with `tmux attach -t agentdeck-<...>`.
+- **Built-in host** (always on Windows; on macOS/Linux when tmux is missing). AgentDeck starts a small background copy of itself (`agentdeck --host`) that owns the terminals and keeps the last 256 KB of output of each session, replayed when you reattach. It listens only on `127.0.0.1` and requires a random token stored in `~/.agentdeck/host.json`.
+
+Either way, closing AgentDeck only detaches. Stop a session explicitly from its tab or the Sessions view.
+
+## Remote setup (Milestone 2)
+
+Planned, not available yet: run your sessions on another machine and attach to them from AgentDeck.
+
+- Put both machines on a private network with [Tailscale](https://tailscale.com/).
+- Make sure SSH works from your laptop to the remote machine (`ssh user@remote-host`).
+- Install `tmux` and your agents on the remote machine.
+- In AgentDeck, add a remote host (`user@remote-host`); sessions then run in remote tmux over SSH and survive your laptop sleeping or disconnecting.
+
+## Keyboard shortcuts
+
+| Action          | Windows / Linux | macOS          |
+| --------------- | --------------- | -------------- |
+| New session     | Ctrl+Shift+N    | Cmd+Shift+N    |
+| New shell       | Ctrl+Shift+T    | Cmd+Shift+T    |
+| Split right     | Ctrl+\          | Cmd+\          |
+| Split down      | Ctrl+Shift+\    | Cmd+Shift+\    |
+| Close tab       | Ctrl+W          | Cmd+W          |
+| Next tab        | Ctrl+Tab        | Ctrl+Tab       |
+| Previous tab    | Ctrl+Shift+Tab  | Ctrl+Shift+Tab |
+| Focus pane      | Alt+Arrow       | Alt+Arrow      |
+| Maximize pane   | Ctrl+Shift+M    | Cmd+Shift+M    |
+| Command palette | Ctrl+Shift+P    | Cmd+Shift+P    |
+| Toggle sidebar  | Ctrl+B          | Cmd+B          |
+
+## Roadmap
+
+- **M1: Local workspace.** Profiles, tabs and splits, persistent sessions (tmux and built-in host), status from hooks, git worktrees, command palette, installers for Windows, macOS and Linux.
+- **M2: Remote.** Sessions on remote machines over SSH (Tailscale friendly), remote tmux, reconnect after sleep.
+- **M3: Polish and integrations.** Session search and history, notifications, themes, more agent integrations, auto-update, signed builds.
+
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): IPC contract, modules, backends, data flow.
+- [CONTRIBUTING.md](CONTRIBUTING.md): development setup and workflow.
+- [SECURITY.md](SECURITY.md): credential policy and how to report vulnerabilities.
+- [CHANGELOG.md](CHANGELOG.md)
+
+## Disclaimer
+
+AgentDeck is an independent open source project. It is **not affiliated with or endorsed by Anthropic**, OpenAI, Google or any other provider. "Claude" and "Claude Code" are trademarks of Anthropic.
+
+AgentDeck only launches the official command line tools you install yourself. You are responsible for following each provider's terms of service, including any rules about how many accounts you may use and how they may be shared.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
