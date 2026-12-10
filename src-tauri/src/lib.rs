@@ -204,7 +204,10 @@ pub fn run_stop_host_cli(stop: bool) -> i32 {
     if crate::core::fsutil::wait_for_exit(info.pid, std::time::Duration::from_secs(10)) {
         0
     } else {
-        eprintln!("agentdeck: the session host (pid {}) did not exit", info.pid);
+        eprintln!(
+            "agentdeck: the session host (pid {}) did not exit",
+            info.pid
+        );
         2
     }
 }
