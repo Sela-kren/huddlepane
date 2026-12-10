@@ -25,7 +25,7 @@ Highlights:
 
 ### Prebuilt installers
 
-Download the latest release from the [Releases page](https://github.com/agentdeck/agentdeck/releases):
+Download the latest release from the [Releases page](https://github.com/Sela-kren/agentDesk/releases):
 
 | OS      | File                                                                    |
 | ------- | ----------------------------------------------------------------------- |
@@ -71,7 +71,7 @@ Per OS:
 Then:
 
 ```sh
-git clone https://github.com/agentdeck/agentdeck.git
+git clone https://github.com/Sela-kren/agentDesk.git
 cd agentdeck
 npm install
 npm run tauri dev      # run in development
