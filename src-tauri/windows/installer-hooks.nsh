@@ -4,11 +4,21 @@
 ; closes, and keeps the installed exe locked. Before Setup replaces the exe
 ; (upgrade) or removes it (uninstall), ask the installed exe to stop its
 ; host. This ends every running session: the shells and agents in them are
-; closed. Anything still running afterwards (an open window, or a host
-; started with a custom AGENTDECK_HOME) is caught by the standard
-; "AgentDeck is running" check that runs right after these hooks.
+; closed.
 ;
-; Data in %USERPROFILE%\.agentdeck is never touched.
+; Which host: the installed exe inherits Setup's environment, so it looks in
+; $AGENTDECK_HOME when that variable is set (for example as a user
+; environment variable, the same way the app sees it) and in
+; %USERPROFILE%\.agentdeck otherwise. A host that belongs to another data
+; folder is left alone here.
+;
+; Anything from the installed exe that is still running afterwards (an open
+; window, or a host with another data folder) is caught by the standard
+; "AgentDeck is running" check that runs right after these hooks. That check
+; uses the Windows Restart Manager on "$INSTDIR\agentdeck.exe" only, so
+; copies of agentdeck.exe started from any other path are never affected.
+;
+; Data in %USERPROFILE%\.agentdeck (or $AGENTDECK_HOME) is never touched.
 
 !macro AGENTDECK_STOP_HOST
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
