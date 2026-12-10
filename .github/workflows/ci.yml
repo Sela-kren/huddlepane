@@ -75,4 +75,14 @@ jobs:
 
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test
+        shell: bash
+        run: |
+          set -o pipefail
+          if cargo test --color never 2>&1 | tee test-output.txt; then exit 0; fi
+          # Surface failures as annotations so they are readable without opening the log.
+          grep -E "^test .* FAILED$|panicked at|^thread '" test-output.txt | head -n 20 \
+            | while IFS= read -r line; do echo "::error title=cargo test::${line}"; done
+          awk '/^---- .* stdout ----$/{p=1} p{print} /^failures:$/{if(n++)exit}' test-output.txt \
+            | head -n 60 | tr '\n' '|' | sed 's/^/::error title=cargo test output::/'
+          echo
+          exit 1
