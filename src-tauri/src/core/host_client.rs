@@ -429,6 +429,31 @@ impl SessionStream for NativeStream {
     }
 }
 
+/// Make this process's own stdin/stdout/stderr non-inheritable.
+///
+/// `Command::spawn` inherits every inheritable handle, even with null
+/// stdio. When the GUI was started with redirected output (a script, a
+/// pipe), the long-lived host kept that pipe open, so whoever waited for
+/// the pipe to close (the script) never finished. Children that ask for
+/// `Stdio::inherit` still work: std duplicates the handle for them.
+#[cfg(windows)]
+fn keep_std_handles_from_host() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: plain FFI; invalid or null handles make the call fail,
+        // which is harmless.
+        unsafe {
+            let h = GetStdHandle(which);
+            if !h.is_null() {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
 /// Start `<exe> --host` fully detached from the caller:
 ///
 /// - Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`
@@ -456,6 +481,8 @@ pub fn spawn_detached_host(exe: &std::path::Path, paths: &AppPaths) -> io::Resul
             .stderr(Stdio::null());
         cmd
     };
+    #[cfg(windows)]
+    keep_std_handles_from_host();
     #[cfg(windows)]
     let child = {
         use std::os::windows::process::CommandExt;
