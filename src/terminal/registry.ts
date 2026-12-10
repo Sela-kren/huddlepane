@@ -69,6 +69,9 @@ class TermEntry {
   private webgl: WebglAddon | null = null;
   private opened = false;
   private attachment: PtyAttachment | null = null;
+  /** Input typed while a write is in flight; sent next, in order. */
+  private pendingInput = '';
+  private writing = false;
   private attachSeq = 0;
   private sentSize = { cols: 0, rows: 0 };
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,17 +115,40 @@ class TermEntry {
       }),
     );
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
-    this.term.onData((data) => {
-      this.attachment?.write(data).catch(() => undefined);
-    });
-    this.term.onBinary((data) => {
-      this.attachment?.write(data).catch(() => undefined);
-    });
+    this.term.onData((data) => this.send(data));
+    this.term.onBinary((data) => this.send(data));
     this.element.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       hooks.onContextMenu(sessionId, e.clientX, e.clientY);
     });
     setUi(sessionId, { phase: 'new', searchOpen: false });
+  }
+
+  // ---- input ----------------------------------------------------------------
+
+  /**
+   * Send input in order. Each `pty_write` is an independent async IPC call,
+   * so firing one per keystroke could reorder fast typing or a paste; keep
+   * one in flight and batch whatever arrives meanwhile.
+   */
+  private send(data: string): void {
+    if (!this.attachment) return;
+    this.pendingInput += data;
+    if (!this.writing) void this.flushInput();
+  }
+
+  private async flushInput(): Promise<void> {
+    this.writing = true;
+    try {
+      while (this.pendingInput && this.attachment) {
+        const chunk = this.pendingInput;
+        this.pendingInput = '';
+        await this.attachment.write(chunk).catch(() => undefined);
+      }
+    } finally {
+      this.pendingInput = '';
+      this.writing = false;
+    }
   }
 
   // ---- keyboard -----------------------------------------------------------

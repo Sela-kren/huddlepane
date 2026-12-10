@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { createSession } from '../../app/commands';
 import { gitInfo, pickFolder, toAppError } from '../../ipc/api';
 import type { AppError, GitInfo } from '../../ipc/types';
+import { generateName, slugify } from '../../app/naming';
 import { agentLabel, useProfilesStore } from '../../stores/profiles';
+import { useSessionsStore } from '../../stores/sessions';
 import { useUiStore, type NewSessionPreset } from '../../stores/ui';
 import { Codicon } from '../primitives';
 import { Modal } from './Modal';
@@ -99,12 +101,17 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
 
   const gitKnown = git !== null && gitFor === cwd.trim() && cwd.trim() !== '';
   const isRepo = gitKnown && git.isRepo;
-  const guessedName = name.trim() || (selected ? basename(cwd.trim()) || 'session' : 'shell');
-  const worktreePath = useMemo(() => {
-    if (!isRepo || !git?.root) return null;
-    const root = git.root;
-    return `${parentDir(root)}${sep(root)}${basename(root)}-${guessedName}`;
-  }, [isRepo, git, guessedName]);
+  const sessions = useSessionsStore((s) => s.sessions);
+  // What the backend will name the session when the name is left empty.
+  const generatedName = generateName(
+    selected?.name ?? 'shell',
+    sessions.map((s) => s.name),
+  );
+  const slug = slugify(name.trim() || generatedName);
+  const worktreePath =
+    isRepo && git.root
+      ? `${parentDir(git.root)}${sep(git.root)}${basename(git.root)}-${slug}`
+      : null;
 
   const submit = async () => {
     if (!cwd.trim() || busy) return;
@@ -229,7 +236,7 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
           id="ns-name"
           className="input"
           value={name}
-          placeholder={selected ? basename(cwd.trim()) || 'generated from the folder' : 'generated'}
+          placeholder={generatedName}
           spellCheck={false}
           onChange={(e) => {
             setName(e.target.value);
@@ -268,8 +275,8 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
             <span className="hint" style={{ display: 'block' }}>
               {isRepo && worktreePath ? (
                 <>
-                  Creates <code>{worktreePath}</code> on a new branch, so parallel sessions do not
-                  edit the same checkout.
+                  Creates <code>{worktreePath}</code> on branch <code>agentdeck/{slug}</code>, so
+                  parallel sessions do not edit the same checkout.
                 </>
               ) : (
                 'Available when the project folder is inside a git repository.'

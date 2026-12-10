@@ -94,6 +94,17 @@ pub fn run() {
             tauri::Manager::manage(app, core);
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            // A (re)loaded page starts with no terminals. Attachments of the
+            // previous page would otherwise keep streaming into dead channel
+            // callbacks and, as the oldest attachments, swallow the terminal
+            // queries the new page should answer.
+            if payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(core) = tauri::Manager::try_state::<Core>(webview)
+            {
+                core.detach_all();
+            }
+        })
         .on_window_event(|window, event| {
             // Closing a window detaches its terminals; sessions keep running.
             if let tauri::WindowEvent::Destroyed = event

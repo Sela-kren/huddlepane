@@ -5,7 +5,7 @@
 //! AGENTDECK_HOME=<dir> cargo run --example hostctl -- <agentdeck exe> <command> ...
 //!   ensure                          start the host detached if needed, print host.json
 //!   create <name> <program> [args]  create a session (cwd = current dir)
-//!   list                            list sessions
+//!   list                            list sessions (with cwd and the env AgentDeck set)
 //!   attach <name> <secs> [input]    attach, send input (\r appended), print output
 //!   kill <name>                     kill a session
 //!   shutdown [force]                ask the host to exit
@@ -62,9 +62,12 @@ fn run(args: &[String]) -> AppResult<()> {
         "list" => {
             for s in client.list()? {
                 println!(
-                    "{} alive={} exit={:?} created={:?} last_output_ms={:?}",
-                    s.backend_name, s.alive, s.exit_code, s.created, s.last_output_ms
+                    "{} alive={} exit={:?} created={:?} last_output_ms={:?} cwd={:?}",
+                    s.backend_name, s.alive, s.exit_code, s.created, s.last_output_ms, s.cwd
                 );
+                for (k, v) in &s.env {
+                    println!("    {k}={v}");
+                }
             }
         }
         "attach" => {

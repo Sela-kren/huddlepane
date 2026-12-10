@@ -41,7 +41,14 @@ impl AppPaths {
     /// Resolve the data root: `$AGENTDECK_HOME` or `~/.agentdeck`.
     pub fn resolve() -> AppResult<Self> {
         if let Some(custom) = std::env::var_os(HOME_ENV) {
-            return Ok(Self::at(PathBuf::from(custom)));
+            // Windows accepts `C:/x`, but paths shown to the user and passed
+            // on to agents (CLAUDE_CONFIG_DIR) read better with one separator.
+            let custom = if cfg!(windows) {
+                PathBuf::from(custom.to_string_lossy().replace('/', "\\"))
+            } else {
+                PathBuf::from(custom)
+            };
+            return Ok(Self::at(custom));
         }
         let base = directories::BaseDirs::new().ok_or_else(|| {
             AppError::internal("Could not determine your home directory. Set AGENTDECK_HOME.")
