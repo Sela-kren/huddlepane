@@ -276,6 +276,16 @@ pub const DEFAULT_IDLE_SECS: u64 = 600;
 /// Output within this window after input is treated as echo, not activity.
 const ECHO_WINDOW_MS: i64 = 250;
 
+/// Output within this window after the session starts, after a client
+/// attaches and after a resize is treated as a repaint, not activity: the
+/// shell banner, ConPTY redrawing the screen and the like.
+const REPAINT_WINDOW_MS: i64 = 1000;
+
+/// Whether output at `now` counts as activity for the status heuristic.
+fn counts_as_activity(now: i64, last_input_ms: i64, quiet_until_ms: i64) -> bool {
+    now - last_input_ms > ECHO_WINDOW_MS && now >= quiet_until_ms
+}
+
 /// A client must complete the `hello` handshake within this time. After
 /// that, connections may stay idle forever (an attached terminal where
 /// nobody types for an hour is normal).
@@ -483,6 +493,8 @@ struct SessState {
     exit_code: Option<i32>,
     last_output_ms: Option<i64>,
     last_input_ms: i64,
+    /// Output before this time is a repaint, see [`REPAINT_WINDOW_MS`].
+    quiet_until_ms: i64,
     killed: bool,
 }
 
@@ -524,7 +536,7 @@ impl HostSession {
         let mut answer_dsr = false;
         {
             let mut st = lock(&self.state);
-            if now - st.last_input_ms > ECHO_WINDOW_MS {
+            if counts_as_activity(now, st.last_input_ms, st.quiet_until_ms) {
                 st.last_output_ms = Some(now);
             }
             let filtered = strip_queries(chunk);
@@ -574,9 +586,16 @@ impl HostSession {
         if cols == 0 || rows == 0 || !self.is_alive() {
             return;
         }
+        self.quiet_for_repaint();
         if let Err(err) = lock(&self.handle).resize(PtySize { cols, rows }) {
             tracing::debug!("resize failed: {err}");
         }
+    }
+
+    /// Ignore output for the status heuristic for a moment, see
+    /// [`REPAINT_WINDOW_MS`].
+    fn quiet_for_repaint(&self) {
+        lock(&self.state).quiet_until_ms = now_ms() + REPAINT_WINDOW_MS;
     }
 
     fn kill(&self) {
@@ -610,6 +629,7 @@ impl HostSession {
     /// Snapshot the replay and, if alive, register a live subscriber.
     fn subscribe(&self) -> (Vec<u8>, Option<Subscription>, Option<i32>) {
         let mut st = lock(&self.state);
+        st.quiet_until_ms = now_ms() + REPAINT_WINDOW_MS;
         let replay = st.ring.snapshot();
         if !st.alive {
             return (replay, None, st.exit_code);
@@ -712,6 +732,7 @@ impl HostState {
                 exit_code: None,
                 last_output_ms: None,
                 last_input_ms: 0,
+                quiet_until_ms: now_ms() + REPAINT_WINDOW_MS,
                 killed: false,
             }),
         });
@@ -1243,6 +1264,18 @@ pub fn run_host(paths: &AppPaths) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repaints_and_echo_are_not_activity() {
+        let now = 1_000_000;
+        // Plain output long after input and outside a repaint window.
+        assert!(counts_as_activity(now, now - 5000, now - 1));
+        // Echo right after a keystroke.
+        assert!(!counts_as_activity(now, now - 100, 0));
+        // Repaint after create, attach or resize.
+        assert!(!counts_as_activity(now, 0, now + 400));
+        assert!(counts_as_activity(now + 400, 0, now + 400));
+    }
 
     #[test]
     fn frame_roundtrip() {

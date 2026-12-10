@@ -290,8 +290,9 @@ export function moveTab(
   const r = clone(root);
   const from = groupOfSession(r, sessionId);
   const to = findGroup(r, toGroupId);
-  if (!from || !to) return { root, groupId: from?.id ?? toGroupId };
-  const fromIndex = from.tabs.findIndex((t) => t.sessionId === sessionId);
+  if (!to) return { root, groupId: from?.id ?? toGroupId };
+  // A session without a tab yet (dragged from the sidebar) is inserted.
+  const fromIndex = from ? from.tabs.findIndex((t) => t.sessionId === sessionId) : -1;
   let index = toIndex;
   if (from === to && fromIndex < index) index -= 1;
   takeTab(r, sessionId);

@@ -72,7 +72,7 @@ Then:
 
 ```sh
 git clone https://github.com/Sela-kren/agentDesk.git
-cd agentdeck
+cd agentDesk
 npm install
 npm run tauri dev      # run in development
 npm run tauri build    # build installers into src-tauri/target/release/bundle

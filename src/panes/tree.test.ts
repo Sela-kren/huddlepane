@@ -164,6 +164,21 @@ describe('moveTab', () => {
     const r = moveTab(root, 'a1', b, 99);
     expect(tabs(groupOfSession(r.root, 'a1'))).toEqual(['b1', 'a1']);
   });
+
+  it('inserts a session that has no tab yet', () => {
+    const { root, b } = twoGroups();
+    const r = moveTab(root, 'new', b, 0);
+    expect(tabs(groupOfSession(r.root, 'new'))).toEqual(['new', 'b1']);
+    expect(groupOfSession(r.root, 'new')?.activeIndex).toBe(0);
+    expect(r.groupId).toBe(b);
+  });
+
+  it('splits a group with a session that has no tab yet', () => {
+    const { root, b } = twoGroups();
+    const r = splitGroup(root, b, 'bottom', 'new');
+    expect(tabs(groupOfSession(r.root, 'new'))).toEqual(['new']);
+    expect(tabs(groupOfSession(r.root, 'b1'))).toEqual(['b1']);
+  });
 });
 
 describe('closing', () => {

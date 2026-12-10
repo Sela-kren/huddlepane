@@ -1,12 +1,13 @@
 /**
- * Pointer-based tab drag and drop. HTML5 drag and drop is avoided on purpose:
+ * Pointer-based drag and drop of sessions: tabs, and rows of the Sessions
+ * view in the sidebar. HTML5 drag and drop is avoided on purpose:
  * Tauri's file-drop handler intercepts it on Windows, and pointer events give
  * full control over the drop overlay.
  */
 import { create } from 'zustand';
 
 import { useLayoutStore } from '../stores/layout';
-import { findGroup } from './tree';
+import { findGroup, groupOfSession } from './tree';
 
 export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
@@ -16,7 +17,8 @@ export type DropTarget =
 
 export interface DragState {
   sessionId: string;
-  fromGroupId: string;
+  /** Group holding the session's tab, or null when it has none yet. */
+  fromGroupId: string | null;
   label: string;
   x: number;
   y: number;
@@ -115,6 +117,29 @@ export function beginTabDrag(
   info: { sessionId: string; groupId: string; label: string },
   onClick: () => void,
 ): void {
+  beginDrag(e, info, onClick, () => undefined);
+}
+
+/**
+ * Begin tracking a possible drag of a session from the sidebar onto a tab
+ * strip, into a pane or onto a pane edge. `onDropped` runs after the layout
+ * changed, for example to start a stopped session.
+ */
+export function beginSessionDrag(
+  e: { button: number; clientX: number; clientY: number },
+  info: { sessionId: string; label: string },
+  onDropped: () => void,
+): void {
+  const from = groupOfSession(useLayoutStore.getState().root, info.sessionId);
+  beginDrag(e, { ...info, groupId: from?.id ?? null }, () => undefined, onDropped);
+}
+
+function beginDrag(
+  e: { button: number; clientX: number; clientY: number },
+  info: { sessionId: string; groupId: string | null; label: string },
+  onClick: () => void,
+  onDropped: () => void,
+): void {
   if (e.button !== 0) return;
   const startX = e.clientX;
   const startY = e.clientY;
@@ -145,7 +170,10 @@ export function beginTabDrag(
     document.body.style.cursor = '';
     const { drag, target } = useDndStore.getState();
     useDndStore.setState({ drag: null, target: null });
-    if (commitDrop && drag && target) commit(drag, target);
+    if (commitDrop && drag && target) {
+      commit(drag, target);
+      onDropped();
+    }
   };
   const up = (ev: PointerEvent) => {
     if (!dragging) {

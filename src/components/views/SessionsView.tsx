@@ -13,6 +13,7 @@ import {
 import { openSessionMenu } from '../../app/menus';
 import type { Profile, Session } from '../../ipc/types';
 import { registry } from '../../palette/registry';
+import { beginSessionDrag } from '../../panes/dnd';
 import { activeSessionOf, findGroup } from '../../panes/tree';
 import { useLayoutStore } from '../../stores/layout';
 import { agentLabel, useProfilesStore } from '../../stores/profiles';
@@ -387,6 +388,15 @@ function SessionRow({
       style={{ paddingLeft: 30 }}
       onClick={() => {
         if (!renaming) void startOrOpen(s.id);
+      }}
+      onPointerDown={(e) => {
+        // Drag onto a tab strip, into a pane or onto a pane edge. A plain
+        // click is handled by onClick.
+        if (renaming || (e.target as HTMLElement).closest('button, input, .row-actions')) return;
+        beginSessionDrag(e, { sessionId: s.id, label: s.name }, () => {
+          const now = useSessionsStore.getState().sessions.find((x) => x.id === s.id);
+          if (now?.status === 'stopped') void restartSession(s.id);
+        });
       }}
       onContextMenu={onContext}
       title={`${s.name}\n${STATUS_LABELS[s.status]}\n${s.worktree?.path ?? s.cwd}${s.command ? `\n$ ${s.command}` : ''}`}
