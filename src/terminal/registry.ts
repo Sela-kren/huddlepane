@@ -331,6 +331,7 @@ class TermEntry {
 
   closeSearch(): void {
     this.search.clearDecorations();
+    this.term.clearSelection();
     setUi(this.sessionId, { searchOpen: false });
     this.term.focus();
   }

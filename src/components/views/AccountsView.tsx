@@ -155,7 +155,7 @@ function AccountRow({
         ) : (
           <span className="label">{p.name}</span>
         )}
-        <span className="description" style={{ marginLeft: 0 }}>
+        <span className="sub-description">
           {agentLabel(p.agent)}
           {count > 0 ? `, ${count} session${count === 1 ? '' : 's'}` : ''}
         </span>
