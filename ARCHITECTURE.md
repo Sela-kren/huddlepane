@@ -51,19 +51,26 @@ src-tauri/src/
     layout.rs        layout_load, layout_save, settings_get, settings_set
     system.rs        env_check, git_info, open_folder, pick_folder
   core/              NO `tauri` imports anywhere in this tree
-    mod.rs           Core service (one instance, managed state), EnvInfo, EventSink, DataSink
+    mod.rs           Core service (cheap Clone, managed state), CoreConfig, EnvInfo, EventSink, DataSink
+    tests.rs         Core tests with an in-memory backend
     error.rs         AppError { code, message }, ErrorCode, AppResult
     config.rs        AppPaths (~/.agentdeck layout), Settings, Theme, BackendPreference
-    profile.rs       AgentKind, Profile, validate_name, ProfileStore
-    session.rs       Session, SessionStatus, BackendKind, events, SessionRegistry
-    pty.rs           PtySize, trait PtyBackend, trait PtyHandle, PortablePtyBackend
-    tmux.rs          trait Tmux, CliTmux, NewSessionSpec
-    backend.rs       trait SessionBackend, trait SessionStream, select_backend, TmuxBackend, NativeHostBackend
-    host.rs          native host: HostInfo, framing, ClientMsg/HostMsg, run_host
+    fsutil.rs        atomic writes (temp + rename), private files, JSON helpers
+    profile.rs       AgentKind, Profile, validate_name, ProfileStore (profiles.json)
+    session.rs       Session, SessionStatus, BackendKind, events, SessionRegistry, names/slugs, reconcile
+    launch.rs        what a session runs: agent / command / default shell resolution, Windows .cmd handling
+    pty.rs           PtySize, PtySpawn, trait PtyBackend, trait PtyHandle, PortablePtyBackend, MockPtyBackend
+    tmux.rs          trait Tmux, CliTmux, NewSessionSpec, argv builders
+    backend.rs       trait SessionBackend, trait SessionStream, select_backend, TmuxBackend
+    host.rs          native host daemon: HostInfo, framing, ClientMsg/HostMsg, ring buffer, run_host, HostThread
+    host_client.rs   NativeHostBackend (GUI side of the host protocol), spawn_detached_host
     worktree.rs      GitInfo, WorktreeInfo, git_info, create_worktree
-    status.rs        StatusFile, StatusWatcher (notify)
-    hook.rs          HookEvent, run_hook, SESSION_ENV
+    status.rs        StatusFile, StatusWatcher (notify), effective_status heuristics
+    hook.rs          HookEvent, run_hook, Claude settings.json hook merge
     runner.rs        trait CommandRunner, SystemRunner, MockRunner (for tests)
+    testutil.rs      TempDir (tests only)
+src-tauri/tests/host_integration.rs   real host + ConPTY/openpty end-to-end test
+src-tauri/examples/hostctl.rs         dev tool: drive the host without the GUI
 
 src/
   main.tsx, App.tsx, index.css
@@ -80,7 +87,7 @@ Rules:
 
 - `core/` never imports `tauri`. Tauri specifics (AppHandle, Channel, State) stay in `commands/` and `lib.rs`. Outbound events go through the `EventSink` trait; PTY output goes through `DataSink` (a boxed `Fn(Vec<u8>) -> bool`).
 - Short-lived external commands (git, tmux management, `--version`) go through `CommandRunner` so tests can mock them. Interactive processes go through `PtyBackend`.
-- Every command is `async` (so it never blocks the main thread) and returns `Result<T, AppError>`.
+- Every command is `async` and runs its (blocking) core call on Tauri's blocking pool (`commands::blocking`), and returns `Result<T, AppError>`.
 
 ## 3. Data on disk
 
@@ -88,15 +95,19 @@ Rules:
 ~/.agentdeck/                     (override with AGENTDECK_HOME)
   config.toml                     Settings
   layout.json                     opaque layout blob from the frontend
-  sessions.json                   session metadata
-  host.json                       { port, token, pid } of the native host
+  sessions.json                   { version: 1, sessions: Session[] }
+  profiles.json                   { version: 1, profiles: [{ name, agent, color }] }
+  host.json                       { port, token, pid } of the native host (0600 on Unix)
+  host.lock                       locked by the running host (single instance)
   profiles/<name>/                agent config dir (CLAUDE_CONFIG_DIR / CODEX_HOME)
-  profiles/<name>/agentdeck-profile.toml   AgentDeck's own profile metadata
   status/<session-id>.json        written by `agentdeck hook`
-  logs/
+  trash/profile-<name>-<time>/    config dirs of deleted profiles
+  logs/host.log                   native host log (truncated past 5 MB)
 ```
 
-AgentDeck never reads, copies or logs files that the agent writes inside a profile dir. It only creates the dir and sets an env var.
+All writes are atomic (temp file in the same dir, then rename). A corrupt `sessions.json` or `profiles.json` is moved aside as `*.corrupt-<time>` and startup continues.
+
+AgentDeck never reads, copies or logs files that the agent writes inside a profile dir. It creates the dir, sets an env var and, for Claude profiles only, merges its status hooks into `<dir>/settings.json` (section 9). `settings.json` is the only file it ever opens there.
 
 ## 4. Types
 
@@ -115,7 +126,7 @@ type AgentKind =
   | { type: 'custom'; command: string };
 ```
 
-Launch env per kind: `claude` sets `CLAUDE_CONFIG_DIR=<configDir>`; `codex` sets `CODEX_HOME=<configDir>`; others set nothing. Every session also gets `AGENTDECK_SESSION=<session id>`.
+Launch env per kind: `claude` sets `CLAUDE_CONFIG_DIR=<configDir>`; `codex` sets `CODEX_HOME=<configDir>`; others set nothing. Every session also gets `AGENTDECK_SESSION=<session id>`, `AGENTDECK_NAME=<display name at creation>`, `AGENTDECK_PROFILE=<profile>` (when set), `AGENTDECK_HOME=<data root>` (so the hook writes where the GUI watches), `COLORTERM=truecolor`, and on Unix `TERM=xterm-256color`. The `AGENTDECK_*` vars let discovery re-adopt a session missing from `sessions.json`.
 
 ### Profile
 
@@ -211,6 +222,7 @@ Every command rejects with this shape. `message` is a friendly, actionable sente
 | `not_a_git_repo`     | worktree requested but cwd is not inside a git repo    |
 | `profile_exists`     | profile name already taken                             |
 | `profile_not_found`  | no profile with that name                              |
+| `profile_in_use`     | profile rename/delete refused while its sessions run   |
 | `session_not_found`  | no session with that id, or the attachment is gone     |
 | `invalid_name`       | name fails validation                                  |
 | `host_unavailable`   | the native host could not be started or reached        |
@@ -252,8 +264,12 @@ Command names are snake_case; arguments are passed as a camelCase object (Tauri 
 Semantics:
 
 - `sessions_list` returns known sessions **and** discovers sessions still running in the backend (tmux sessions named `agentdeck-*`, or sessions the native host reports) that are missing from `sessions.json`, re-adopting them. Sessions whose process is gone get `status: "stopped"`.
-- `session_create`: `profile` omitted = plain shell in the default shell. `command` overrides the program. `worktree: true` creates a git worktree from `cwd` and runs the session in it (`not_a_git_repo` otherwise). `name` omitted = generated. Before spawning, the agent binary is resolved on PATH (`agent_not_on_path`).
-- `session_stop` kills the process but keeps the session entry (status `stopped`); `session_restart` respawns it with the same id, cwd and profile; `session_remove` stops it if needed and deletes the entry (worktrees are kept on disk).
+- `session_create`: `profile` omitted = plain shell in the default shell. `command` overrides the program. `worktree: true` creates a git worktree from `cwd` and runs the session in it (`not_a_git_repo` otherwise). `name` omitted = generated (`<profile> N`, `shell N`). Names are trimmed, 1 to 64 characters without control characters (`invalid_name`), unique case-insensitively (`session_name_clash`). `cwd` must be an existing absolute folder (`~` is expanded; `io` otherwise). Before spawning, the program is resolved on PATH (`agent_not_on_path`, with an install hint per agent kind).
+- The backend name is `agentdeck-<slug>`, the slug being the lowercase ASCII form of the name (`[a-z0-9-]`, at most 40 chars, `-2`, `-3`... on clashes with stored or running sessions). Worktrees use the same slug: folder `<repo parent>/<repo>-<slug>`, branch `agentdeck/<slug>` (with a `-N` suffix when either exists).
+- `session_stop` kills the process tree but keeps the session entry (status `stopped`); `session_restart` respawns it with the same id, name, cwd, profile and command; `session_remove` stops it if needed and deletes the entry. Worktrees are never deleted: the path stays in `worktree.path` until removal and is logged on removal.
+- `profile_rename` moves the config dir and updates stopped sessions of the profile; `profile_rename` and `profile_delete` fail with `profile_in_use` while a session of the profile is running (its env points at the dir). `profile_delete` moves the config dir to `~/.agentdeck/trash/` instead of deleting it (the agent's login and history survive a misclick); stopped sessions of a deleted profile stay listed and `session_restart` reports `profile_not_found`.
+- `settings_set` with a new `backend` applies to new sessions; existing sessions stay on the backend that owns them.
+- Closing a window detaches all its attachments (`WindowEvent::Destroyed`); sessions keep running.
 - `session_rename` changes the display name only; `backendName` is stable.
 - `pty_*`: see section 7. `pty_write.data` is the string from xterm's `onData`, encoded as UTF-8 by the backend.
 - `pick_folder` uses `tauri-plugin-dialog`; `open_folder` uses `tauri-plugin-opener`. Both are called from Rust, so the webview capability only needs `core:default`.
@@ -292,7 +308,15 @@ The reader thread reads up to 64 KiB per chunk and stops when the channel send f
 
 ## 8. Persistence backends
 
-Selection (`core::backend::select_backend`): `native` always; `tmux` requires tmux on PATH and a non-Windows OS (`tmux_not_installed` otherwise); `auto` picks tmux when available on macOS/Linux, native otherwise.
+Selection (`core::backend::select_backend`): `native` always; `tmux` requires tmux on PATH and a non-Windows OS (`tmux_not_installed` otherwise); `auto` picks tmux when available on macOS/Linux, native otherwise. On macOS/Linux the GUI imports the login shell's PATH at startup (`$SHELL -l -c`), because apps started from the Dock or a launcher do not inherit it.
+
+### 8.0 What a session runs (`core::launch`)
+
+The agent (or shell) is the session's process: when it exits the session becomes `stopped` and the terminal shows `[agentdeck] Process exited with code N` (native) or tmux's own `[exited]`. Programs are resolved to absolute paths before spawning.
+
+- Plain shell: Windows `pwsh -NoLogo`, else `powershell -NoLogo`, else `%ComSpec%`; Unix `$SHELL -l` (or `/bin/sh -l`).
+- Agent: `claude` / `codex` / `gemini` / `aider` on PATH; `custom` and `command` overrides are split into words (double quotes group; on Unix also single quotes and backslashes).
+- Windows: resolution honours PATHEXT. `.cmd` / `.bat` (npm shims such as `claude.cmd`) run as `%ComSpec% /d /c <path> <args>`; when both the path and an argument need quoting, the 8.3 short path is used. `.ps1` runs as `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <path>`. `.exe` (such as the native `claude.exe`) runs directly.
 
 ```rust
 pub trait SessionBackend: Send + Sync {
@@ -314,20 +338,26 @@ pub trait SessionStream: Send {
 
 ### 8.1 tmux backend
 
-- Each session is a tmux session named `agentdeck-<...>`.
-- Attaching spawns, in a local PTY (`PtyBackend`), `tmux new-session -A -s <name> -c <cwd> -e KEY=VAL ... -- <program> <args>`. `-A` creates the session the first time and attaches afterwards, so create and attach share one code path. `-e` requires tmux 3.0 or newer.
-- `list`, `has_session`, `kill`, `rename` run through `CommandRunner` (`tmux list-sessions -F ...`, `has-session -t =name`, `kill-session`, `rename-session`).
+- Each session is a tmux session named `agentdeck-<slug>`.
+- Create: `tmux new-session -d -s <name> -x <cols> -y <rows> -c <cwd> -e KEY=VAL ... 'exec <quoted program> <quoted args>'` through `CommandRunner` (a single sh-quoted command with `exec`, so paths with spaces survive tmux's `sh -c` and the program replaces the shell). `-e` requires tmux 3.0 or newer.
+- Attach: spawn `tmux attach-session -t =<name>` in a local PTY (`PtyBackend`), with `TMUX`/`TMUX_PANE` removed from its env so a GUI started inside tmux is not refused as nested.
+- `list` (`list-sessions -F '#{session_name}\t#{session_created}\t#{session_attached}\t#{session_activity}\t#{session_path}'`; "no server running" = empty), `has-session -t =name`, `kill-session -t =name`, `rename-session -t =old new`, `show-environment -t =name` (re-adoption) and `capture-pane -p -t =name:` (waiting heuristic) run through `CommandRunner`.
+- A tmux session ends with its process, so a listed session is alive and an absent one is `stopped`.
 - Detach = kill the local tmux client process; the tmux server keeps the session.
 
 ### 8.2 Native host backend
 
 The app's own executable, started detached as `agentdeck --host`:
 
-- Owns one PTY per session via `portable-pty` (ConPTY on Windows).
-- Keeps a 256 KiB scrollback ring buffer per session and replays it to each new attachment.
-- Binds `127.0.0.1:0` only, generates a random token (UUID v4), writes `~/.agentdeck/host.json` = `{ port, token, pid }` (0600 on Unix).
-- The GUI reads `host.json`, checks the pid, connects, sends `hello`. If anything fails it spawns `agentdeck --host` detached (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`; Unix: `setsid`) and retries for a few seconds, then fails with `host_unavailable`.
-- Exits when asked via `shutdown` once it has no live sessions.
+- Owns one PTY per session via `portable-pty` (ConPTY on Windows). Each Windows session is put in its own Job object, so `kill` terminates the whole process tree (node, git, ... started by the agent); on Unix the session's process group gets SIGHUP, then SIGKILL after 1.5 s.
+- Keeps a 256 KiB scrollback ring buffer per session and replays it to each new attachment (starting after the first newline once old data has been dropped). Any number of attachments per session; the last resize wins.
+- Terminal queries (cursor position / device attribute requests, DECRQM, XTVERSION, color queries, window reports) are removed from the replay and from every attachment but the oldest, so each query is answered exactly once. While nobody is attached the host answers ConPTY's startup cursor position request itself.
+- A process that exits stays listed (`alive: false`, `exitCode`, replay plus an exit notice) until `kill`, or until `create` with the same name replaces it. `kill` stops the tree and forgets the session.
+- Single instance: the host holds an exclusive lock on `host.lock` for its lifetime; a second `--host` exits immediately.
+- Binds `127.0.0.1:0` only, generates a random token (UUID v4, compared in constant time), writes `~/.agentdeck/host.json` = `{ port, token, pid }` atomically (0600 on Unix; on Windows the file inherits the user-only ACL of the profile folder).
+- The GUI reads `host.json`, connects and sends `hello` (a dead pid simply fails to connect). If that fails it spawns `agentdeck --host` detached and polls for up to 10 s, then fails with `host_unavailable`. Detached spawn: Windows `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB` (retried without breakaway if the parent job forbids it, in which case the host only lives as long as that job, e.g. under `cargo run`); Unix `setsid`. stdio is null, the cwd is the data root, and `AGENTDECK_HOME` is passed through.
+- `helloOk.version` carries the host's app version; a host speaking another `protocol` answers `hello` with `error` (`host_unavailable`).
+- Exits by itself after 10 minutes (`AGENTDECK_HOST_IDLE_SECS`) with no live session and no connection, and never otherwise except on `shutdown` (`force: false` is refused while sessions run). On exit it removes `host.json` if it still holds its own token. Logs go to `~/.agentdeck/logs/host.log`.
 
 Wire protocol (version 1): every frame is `u32 BE length | u8 kind | payload`, length includes the kind byte, max 1 MiB. Kind `1` = control JSON, kind `2` = raw terminal bytes.
 
@@ -338,7 +368,8 @@ client -> host                                   host -> client
 {op:"hello", token, protocol}                    {op:"helloOk", pid, protocol, version}
 {op:"create", reqId, spec:{name, program, args,  {op:"ok", reqId}
    env:[[k,v]...], cwd, cols, rows}}
-{op:"list", reqId}                               {op:"sessions", reqId, sessions:[{name, alive, pid, created, exitCode}]}
+{op:"list", reqId}                               {op:"sessions", reqId, sessions:[{name, alive, pid, created, exitCode,
+                                                    spec?, lastOutputMs?, tail?}]}
 {op:"exists", reqId, name}                       {op:"exists", reqId, exists}
 {op:"kill", reqId, name}                         {op:"ok", reqId}
 {op:"rename", reqId, name, newName}              {op:"ok", reqId}
@@ -350,7 +381,9 @@ client -> host                                   host -> client
 Data frames = keyboard input                     Data frames = terminal output
 ```
 
-A connection that sends `attach` becomes an attach connection for its lifetime; others are control connections. A wrong token gets `error` and the socket is closed.
+A connection that sends `attach` becomes an attach connection for its lifetime; others are control connections. A wrong token gets `error` and the socket is closed. Attaching to an unknown session gets `error` (`session_not_found`). When the process exits, attachments receive a final Data frame with the exit notice, then `exited`, then the socket closes.
+
+`spec` (the create request: cwd and AgentDeck env vars, for re-adoption), `lastOutputMs` (last output that was not input echo, for the activity heuristic) and `tail` (last ~1.5 KB of output as text, for the waiting heuristic) are additive v1 fields; clients treat them as optional.
 
 ## 9. Hook and status flow
 
@@ -371,6 +404,8 @@ Event to status mapping:
 | `stop`, `session-start`                                                | `idle`    |
 | `session-end`                                                          | `stopped` |
 
+`notification` is refined by the hook input's `notification_type`: `idle_prompt` = `idle`; `auth_*`, `quota_*`, `*_complete`, `agent_completed`, `elicitation_response`, `plugin_notification` are ignored (no write); anything else (`permission_prompt`, `elicitation_dialog`, `agent_needs_input`, or no type) = `waiting`.
+
 Status file:
 
 ```json
@@ -383,7 +418,38 @@ Status file:
 }
 ```
 
-The hook handler exits 0 even on errors (never interrupting the agent) and does nothing when `AGENTDECK_SESSION` is unset. It never writes prompt or transcript content. Hooks are registered in the profile's Claude `settings.json` by AgentDeck as `"<exe path>" hook <event>`; no shell scripts are involved, so the same mechanism works on Windows.
+The hook handler always exits 0 (exit 2 would block the action in Claude Code), never prints to stdout (Claude adds the stdout of `UserPromptSubmit` and `SessionStart` hooks to the model context), and does nothing when `AGENTDECK_SESSION` is unset or not a valid id. It never writes prompt or transcript content; `message` is Claude's own notification text, truncated to 200 characters.
+
+### 9.1 Registration in the profile's `settings.json`
+
+On every Claude session create/restart, AgentDeck merges its hooks into `<configDir>/settings.json` (format per https://code.claude.com/docs/en/hooks). Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `"*"`), `Notification`, `Stop`, `SessionEnd`. With Claude Code 2.1.139 or newer (detected with `claude --version`, cached per binary) the exec form is used, which spawns the program without a shell, so Windows paths with spaces need no quoting:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "C:\\Users\\me\\AppData\\Local\\AgentDeck\\agentdeck.exe", "args": ["hook", "stop"], "timeout": 10 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "...agentdeck.exe", "args": ["hook", "pre-tool-use"], "timeout": 10 } ] }
+    ]
+  }
+}
+```
+
+Older or unknown versions get the shell form, `"command": "<exe> hook <event>"`: on Windows the path uses forward slashes and its 8.3 short name if it has spaces, so it runs unquoted in Git Bash and PowerShell; a path that still needs quoting is double-quoted (bash, sh, cmd).
+
+The merge is idempotent and preserves everything else (key order included): previous AgentDeck handlers (any `agentdeck` executable invoked with `hook <event>`, exec or shell form) are removed, matcher groups that become empty are dropped, then one group per event is appended. User hooks on the same events are kept. A `settings.json` that is not valid JSON is never overwritten (hooks are skipped with a warning).
+
+### 9.2 Effective status
+
+`core::status::effective_status`, evaluated on every 1 s tick and on every status file change:
+
+1. Process gone (backend reports dead or missing) = `stopped`.
+2. A hook status written during the current run of the process (not older than the backend's start time) wins. `working` with no output for 20 s decays to `idle` (Claude sends no `Stop` when a turn is interrupted); `stopped` from `session-end` while the process lives (e.g. `/clear`) = `idle`.
+3. Otherwise output heuristics: a known approval prompt in the last lines of output after 0.7 s of quiet = `waiting`; output in the last 2 s (input echo excluded by the native host) = `working`; else `idle`.
+
+Changes are emitted as `session-status`.
 
 ## 10. Layout model
 
@@ -411,5 +477,6 @@ Tabs reference sessions by id only. On load, tabs whose session no longer exists
 
 ## 11. Testing
 
-- Rust: unit tests next to each module; `MockRunner` substitutes git/tmux. JSON shape tests pin the wire format of every contract type.
+- Rust: unit tests next to each module; `MockRunner` substitutes git/tmux (exact argv asserted), `MockPtyBackend` substitutes PTYs, `core/tests.rs` drives `Core` against an in-memory backend. JSON shape tests pin the wire format of every contract type. `tests/host_integration.rs` runs a real host in-process on a random port with real PTYs. Tests never touch `~/.agentdeck` (they pass explicit temp roots).
+- Manual: `AGENTDECK_HOME=<tmp> cargo run --example hostctl -- <path to agentdeck exe> ensure|create|list|attach|kill|shutdown`.
 - Frontend: vitest for pure logic (stores, layout reducers, keybindings). `src/ipc/api.ts` is the seam to mock.

@@ -95,6 +95,7 @@ const KNOWN_CODES = new Set<string>([
   'not_a_git_repo',
   'profile_exists',
   'profile_not_found',
+  'profile_in_use',
   'session_not_found',
   'invalid_name',
   'host_unavailable',
