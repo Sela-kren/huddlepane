@@ -49,7 +49,7 @@ src-tauri/src/
     session.rs       sessions_list, session_create, session_stop, session_restart, session_rename, session_remove
     pty.rs           pty_attach, pty_write, pty_resize, pty_detach
     layout.rs        layout_load, layout_save, settings_get, settings_set
-    system.rs        env_check, git_info, open_folder, pick_folder
+    system.rs        env_check, git_info, open_folder, open_url, pick_folder
   core/              NO `tauri` imports anywhere in this tree
     mod.rs           Core service (cheap Clone, managed state), CoreConfig, EnvInfo, EventSink, DataSink
     tests.rs         Core tests with an in-memory backend
@@ -259,6 +259,7 @@ Command names are snake_case; arguments are passed as a camelCase object (Tauri 
 | `env_check`       | none                                                      | `EnvInfo`           |
 | `git_info`        | `{ path }`                                                | `GitInfo`           |
 | `open_folder`     | `{ path }`                                                | `void`              |
+| `open_url`        | `{ url }`                                                 | `void`              |
 | `pick_folder`     | none                                                      | `string \| null`    |
 
 Semantics:
@@ -272,7 +273,8 @@ Semantics:
 - Closing a window detaches all its attachments (`WindowEvent::Destroyed`); sessions keep running.
 - `session_rename` changes the display name only; `backendName` is stable.
 - `pty_*`: see section 7. `pty_write.data` is the string from xterm's `onData`, encoded as UTF-8 by the backend.
-- `pick_folder` uses `tauri-plugin-dialog`; `open_folder` uses `tauri-plugin-opener`. Both are called from Rust, so the webview capability only needs `core:default`.
+- `open_url` opens an `http`/`https` URL (anything else is `io`) in the default browser; terminal links use it, since `window.open` does nothing in the webview.
+- `pick_folder` uses `tauri-plugin-dialog`; `open_folder` and `open_url` use `tauri-plugin-opener`. They are called from Rust, so the webview capability only needs `core:default`.
 
 ## 6. Events
 

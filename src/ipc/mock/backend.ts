@@ -576,6 +576,10 @@ export class MockBackend {
         console.info('[mock] open_folder', str('path'));
         return null;
 
+      case 'open_url':
+        window.open(str('url'), '_blank', 'noopener');
+        return null;
+
       case 'pick_folder': {
         await new Promise((r) => setTimeout(r, 150));
         const folder = PICK_FOLDERS[this.pickIndex++ % PICK_FOLDERS.length] ?? null;

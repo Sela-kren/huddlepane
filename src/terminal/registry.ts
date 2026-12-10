@@ -14,7 +14,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import { create } from 'zustand';
 
-import { onPtyExit, ptyAttach, toAppError, type PtyAttachment } from '../ipc/api';
+import { onPtyExit, openUrl, ptyAttach, toAppError, type PtyAttachment } from '../ipc/api';
 import type { Settings } from '../ipc/types';
 import { registry as actions } from '../palette/registry';
 import { isMacPlatform } from '../palette/keys';
@@ -111,7 +111,9 @@ class TermEntry {
     this.term.loadAddon(
       new WebLinksAddon((event, uri) => {
         event.preventDefault();
-        window.open(uri, '_blank', 'noopener');
+        // window.open is a no-op in the app's webview: the backend opens
+        // the link in the default browser.
+        openUrl(uri).catch((err: unknown) => console.warn('Could not open link', uri, err));
       }),
     );
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));

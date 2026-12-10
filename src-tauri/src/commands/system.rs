@@ -34,6 +34,29 @@ pub async fn open_folder(app: AppHandle, path: String) -> Result<(), AppError> {
         .map_err(|e| AppError::new(ErrorCode::Io, format!("Could not open the folder: {e}.")))
 }
 
+/// Open an http(s) link in the default browser. Terminal links use this:
+/// `window.open` does nothing in the app's webview.
+#[tauri::command]
+pub async fn open_url(app: AppHandle, url: String) -> Result<(), AppError> {
+    if !is_web_url(&url) {
+        return Err(AppError::new(
+            ErrorCode::Io,
+            format!("Only http and https links can be opened, not {url}."),
+        ));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| AppError::new(ErrorCode::Io, format!("Could not open the link: {e}.")))
+}
+
+/// `http://` or `https://` (any case) followed by something.
+fn is_web_url(url: &str) -> bool {
+    let lower = url.trim_start().to_ascii_lowercase();
+    ["http://", "https://"]
+        .iter()
+        .any(|p| lower.starts_with(p) && lower.len() > p.len())
+}
+
 /// Show a native folder picker. Resolves to `null` when cancelled.
 #[tauri::command]
 pub async fn pick_folder(app: AppHandle) -> Result<Option<String>, AppError> {
@@ -55,5 +78,18 @@ pub async fn pick_folder(app: AppHandle) -> Result<Option<String>, AppError> {
                     format!("The selected folder is not usable: {e}."),
                 )
             }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_web_urls_are_opened() {
+        assert!(super::is_web_url("https://example.com/a?b"));
+        assert!(super::is_web_url("HTTP://x"));
+        assert!(!super::is_web_url("https://"));
+        assert!(!super::is_web_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!super::is_web_url("C:\\Windows\\notepad.exe"));
+        assert!(!super::is_web_url("javascript:alert(1)"));
     }
 }

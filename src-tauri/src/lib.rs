@@ -144,6 +144,7 @@ pub fn run() {
             commands::system::env_check,
             commands::system::git_info,
             commands::system::open_folder,
+            commands::system::open_url,
             commands::system::pick_folder,
         ])
         .build(tauri::generate_context!())

@@ -205,6 +205,9 @@ export const gitInfo = (path: string) => call<GitInfo>('git_info', { path });
 
 export const openFolder = (path: string) => callVoid('open_folder', { path });
 
+/** Open an http(s) link in the default browser. */
+export const openUrl = (url: string) => callVoid('open_url', { url });
+
 /** Native folder picker; `null` when cancelled. */
 export const pickFolder = () => call<string | null>('pick_folder');
 
