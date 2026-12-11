@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The app is now called HuddlePane (it was AgentDeck). The `agentdeck` program, the `~/.agentdeck` data folder and the bundle identifier keep their names, so accounts stay logged in.
+
 ## [0.1.0] - 2026-12-11
 
 First release. Milestone 1: the local workspace.
@@ -17,7 +21,7 @@ First release. Milestone 1: the local workspace.
 - Drag a session from the Sessions view onto a tab strip, into a pane or onto a pane edge; a stopped session starts when dropped.
 - Terminals on xterm.js with WebGL rendering, find, copy and paste (Ctrl+C copies a selection and interrupts otherwise), clickable links and correct resizing.
 - Accounts (profiles) for Claude Code, Codex, Gemini CLI, Aider or a custom command, each with its own folder. Claude Code sessions get `CLAUDE_CONFIG_DIR` set to the account folder.
-- Sessions that keep running when the window closes: a built-in background host on every OS (`agentdeck --host`, loopback only, token protected, 256 KB replay per session) and tmux on macOS and Linux. Reopening AgentDeck restores the layout and reattaches.
+- Sessions that keep running when the window closes: a built-in background host on every OS (`agentdeck --host`, loopback only, token protected, 256 KB replay per session) and tmux on macOS and Linux. Reopening HuddlePane restores the layout and reattaches.
 - Live session status (working, waiting for input, idle, stopped) from Claude Code hooks (`agentdeck hook <event>`), written into each account's `settings.json`. Other sessions get a status from their output; the built-in host ignores the repaint right after a session starts, a window attaches or a terminal is resized.
 - Optional git worktree per session (`../<repo>-<name>` on branch `agentdeck/<name>`).
 - New Shell opens in the active session's folder, or your home folder, without a dialog.

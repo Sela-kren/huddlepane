@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/Sela-kren/agentDesk/security/advisories/new
+    url: https://github.com/Sela-kren/huddlepane/security/advisories/new
     about: Please report security issues privately, not as public issues.
   - name: Questions and ideas
-    url: https://github.com/Sela-kren/agentDesk/discussions
+    url: https://github.com/Sela-kren/huddlepane/discussions
     about: Ask questions and discuss ideas in GitHub Discussions.

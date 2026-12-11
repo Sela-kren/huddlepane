@@ -13,7 +13,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: How should AgentDeck behave? Mockups and examples are welcome.
+      description: How should HuddlePane behave? Mockups and examples are welcome.
     validations:
       required: true
   - type: textarea

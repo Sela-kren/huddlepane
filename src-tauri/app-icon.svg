@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- AgentDeck app icon: the in-app stacked-cards mark on a dark tile. -->
+  <!-- HuddlePane app icon: the in-app stacked-cards mark on a dark tile. -->
   <rect x="48" y="48" width="928" height="928" rx="208" fill="#1f1f1f"/>
   <rect x="52" y="52" width="920" height="920" rx="204" fill="none" stroke="#3c3c3c" stroke-width="8"/>
   <g transform="translate(192 192) scale(10)">

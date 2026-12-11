@@ -28,7 +28,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: AgentDeck version
+      label: HuddlePane version
       placeholder: 0.1.0
     validations:
       required: true
@@ -67,5 +67,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Relevant output from the terminal running AgentDeck (set AGENTDECK_LOG=debug). Remove anything private.
+      description: Relevant output from the terminal running HuddlePane (set AGENTDECK_LOG=debug). Remove anything private.
       render: text

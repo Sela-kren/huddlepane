@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AgentDeck",
+  "productName": "HuddlePane",
   "version": "0.1.0",
   "identifier": "dev.agentdeck.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AgentDeck",
+        "title": "HuddlePane",
         "width": 1400,
         "height": 900,
         "minWidth": 800,
@@ -32,12 +32,12 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "dmg", "appimage", "deb"],
-    "publisher": "AgentDeck contributors",
-    "copyright": "Copyright (c) AgentDeck contributors",
+    "publisher": "HuddlePane contributors",
+    "copyright": "Copyright (c) HuddlePane contributors",
     "license": "MIT OR Apache-2.0",
     "category": "DeveloperTool",
     "shortDescription": "Tabbed, split-pane terminals for running coding agents side by side",
-    "longDescription": "AgentDeck is a desktop workspace of tabbed and split terminals for running several Claude Code accounts and other coding agents side by side, with sessions that keep running when the window closes.",
+    "longDescription": "HuddlePane is a desktop workspace of tabbed and split terminals for running several Claude Code accounts and other coding agents side by side, with sessions that keep running when the window closes.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

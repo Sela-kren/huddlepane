@@ -13,7 +13,7 @@ target/
 src-tauri/gen/schemas/
 src-tauri/WixTools/
 
-# AgentDeck runtime data (never commit: may hold tokens, profiles, status)
+# HuddlePane runtime data (never commit: may hold tokens, profiles, status)
 .agentdeck/
 host.json
 status/

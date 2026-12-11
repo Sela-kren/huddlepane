@@ -62,7 +62,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: AgentDeck ${{ github.ref_name }}
+          releaseName: HuddlePane ${{ github.ref_name }}
           releaseBody: See CHANGELOG.md for details. Installers are not code signed yet.
           releaseDraft: true
           prerelease: false

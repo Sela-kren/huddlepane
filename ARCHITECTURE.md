@@ -1,13 +1,13 @@
-# AgentDeck architecture
+# HuddlePane architecture
 
 This document is the contract between the Rust backend (`src-tauri/`) and the React frontend (`src/`). The Rust types in `src-tauri/src/core/` and the TypeScript types in `src/ipc/types.ts` encode it; when they disagree with this file, this file wins and the code is a bug.
 
 ## 1. Overview
 
-AgentDeck is a Tauri v2 desktop app. Its workspace is a VS Code-style grid of tabbed and split terminals. Each terminal shows a **session**: a long-lived process (a coding agent such as Claude Code, or a plain shell) that is owned by a **persistence backend**, not by the window. Closing the window detaches from sessions; it never stops them.
+HuddlePane is a Tauri v2 desktop app. Its workspace is a VS Code-style grid of tabbed and split terminals. Each terminal shows a **session**: a long-lived process (a coding agent such as Claude Code, or a plain shell) that is owned by a **persistence backend**, not by the window. Closing the window detaches from sessions; it never stops them.
 
 ```
-+------------------------- AgentDeck GUI process ---------------------------+
++------------------------- HuddlePane GUI process --------------------------+
 |  WebView (React)                       Rust (Tauri)                       |
 |  src/ipc/api.ts  --invoke/Channel-->   commands/*  -->  core::Core        |
 |                  <--events---------                      |                |
@@ -111,7 +111,7 @@ Rules:
 
 All writes are atomic (temp file in the same dir, then rename). A corrupt `sessions.json` or `profiles.json` is moved aside as `*.corrupt-<time>` and startup continues.
 
-AgentDeck never reads, copies or logs files that the agent writes inside a profile dir. It creates the dir, sets an env var and, for Claude profiles only, merges its status hooks into `<dir>/settings.json` (section 9). `settings.json` is the only file it ever opens there.
+HuddlePane never reads, copies or logs files that the agent writes inside a profile dir. It creates the dir, sets an env var and, for Claude profiles only, merges its status hooks into `<dir>/settings.json` (section 9). `settings.json` is the only file it ever opens there.
 
 ## 4. Types
 
@@ -391,7 +391,7 @@ Data frames = keyboard input                     Data frames = terminal output
 
 A connection that sends `attach` becomes an attach connection for its lifetime; others are control connections. A wrong token gets `error` and the socket is closed. Attaching to an unknown session gets `error` (`session_not_found`). When the process exits, attachments receive a final Data frame with the exit notice, then `exited`, then the socket closes.
 
-`spec` (the create request: cwd and AgentDeck env vars, for re-adoption), `lastOutputMs` (last output that was not input echo, for the activity heuristic) and `tail` (last ~1.5 KB of output as text, for the waiting heuristic) are additive v1 fields; clients treat them as optional.
+`spec` (the create request: cwd and HuddlePane env vars, for re-adoption), `lastOutputMs` (last output that was not input echo, for the activity heuristic) and `tail` (last ~1.5 KB of output as text, for the waiting heuristic) are additive v1 fields; clients treat them as optional.
 
 ## 9. Hook and status flow
 
@@ -430,7 +430,7 @@ The hook handler always exits 0 (exit 2 would block the action in Claude Code), 
 
 ### 9.1 Registration in the profile's `settings.json`
 
-On every Claude session create/restart, AgentDeck merges its hooks into `<configDir>/settings.json` (format per https://code.claude.com/docs/en/hooks). Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `"*"`), `Notification`, `Stop`, `SessionEnd`. With Claude Code 2.1.139 or newer (detected with `claude --version`, cached per binary) the exec form is used, which spawns the program without a shell, so Windows paths with spaces need no quoting:
+On every Claude session create/restart, HuddlePane merges its hooks into `<configDir>/settings.json` (format per https://code.claude.com/docs/en/hooks). Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `"*"`), `Notification`, `Stop`, `SessionEnd`. With Claude Code 2.1.139 or newer (detected with `claude --version`, cached per binary) the exec form is used, which spawns the program without a shell, so Windows paths with spaces need no quoting:
 
 ```json
 {
@@ -440,7 +440,7 @@ On every Claude session create/restart, AgentDeck merges its hooks into `<config
         "hooks": [
           {
             "type": "command",
-            "command": "C:\\Users\\me\\AppData\\Local\\AgentDeck\\agentdeck.exe",
+            "command": "C:\\Users\\me\\AppData\\Local\\HuddlePane\\agentdeck.exe",
             "args": ["hook", "stop"],
             "timeout": 10
           }
@@ -466,7 +466,7 @@ On every Claude session create/restart, AgentDeck merges its hooks into `<config
 
 Older or unknown versions get the shell form, `"command": "<exe> hook <event>"`: on Windows the path uses forward slashes and its 8.3 short name if it has spaces, so it runs unquoted in Git Bash and PowerShell; a path that still needs quoting is double-quoted (bash, sh, cmd).
 
-The merge is idempotent and preserves everything else (key order included): previous AgentDeck handlers (any `agentdeck` executable invoked with `hook <event>`, exec or shell form) are removed, matcher groups that become empty are dropped, then one group per event is appended. User hooks on the same events are kept. A `settings.json` that is not valid JSON is never overwritten (hooks are skipped with a warning).
+The merge is idempotent and preserves everything else (key order included): previous HuddlePane handlers (any `agentdeck` executable invoked with `hook <event>`, exec or shell form) are removed, matcher groups that become empty are dropped, then one group per event is appended. User hooks on the same events are kept. A `settings.json` that is not valid JSON is never overwritten (hooks are skipped with a warning).
 
 ### 9.2 Effective status
 

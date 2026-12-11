@@ -1,25 +1,27 @@
-# AgentDeck
+# HuddlePane
 
-Tabbed, split-pane terminals for running several coding agents side by side.
+**All your AI coding agents in one place, working together.**
+
+HuddlePane is a desktop app for Windows, macOS and Linux that runs several Claude Code accounts and other AI coding agents side by side, in tabbed and split-pane terminals.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
-  <img alt="AgentDeck: two Claude Code accounts and two shells in split panes" src="docs/screenshot-dark.png">
+  <img alt="HuddlePane: two Claude Code accounts and two shells in split panes" src="docs/screenshot-dark.png">
 </picture>
 
-> **Status:** early development (Milestone 1). Expect breaking changes.
+> **Status:** early development (Milestone 1). Expect breaking changes. HuddlePane was called AgentDeck before, so the program file, its commands and the data folder are still named `agentdeck`.
 
 ## What it is
 
-AgentDeck is a desktop app that looks and feels like VS Code, except the workspace is made of terminals. Each terminal tab runs a **session**: Claude Code, Codex, Gemini CLI, Aider, a custom command, or a plain shell. Tabs can be split right or down, dragged between groups and maximized.
+HuddlePane is a desktop app that looks and feels like VS Code, except the workspace is made of terminals. Each terminal tab runs a **session**: Claude Code, Codex, Gemini CLI, Aider, a custom command, or a plain shell. Tabs can be split right or down, dragged between groups and maximized.
 
-The main use case is running several **Claude Code accounts** at the same time. Each account is a **profile** with its own config directory, `~/.agentdeck/profiles/<name>/`. When AgentDeck starts Claude for a profile it sets `CLAUDE_CONFIG_DIR` to that directory, so every account keeps its own login, settings and history.
+The main use case is running several **Claude Code accounts** at the same time. Each account is a **profile** with its own config directory, `~/.agentdeck/profiles/<name>/`. When HuddlePane starts Claude for a profile it sets `CLAUDE_CONFIG_DIR` to that directory, so every account keeps its own login, settings and history.
 
 Highlights:
 
 - Tabs and split panes, command palette, keyboard-first.
 - One profile per account, color coded, for Claude Code, Codex, Gemini CLI, Aider or any custom command.
-- Sessions keep running when you close the window. Reopen AgentDeck and reattach where you left off.
+- Sessions keep running when you close the window. Reopen HuddlePane and reattach where you left off.
 - Live status per session (working, waiting for you, idle, stopped) from Claude Code hooks.
 - Optional git worktree per session, so parallel agents do not step on each other.
 - Works on Windows, macOS and Linux as a normal installed app. Nothing else to install.
@@ -28,27 +30,27 @@ Highlights:
 
 ### Prebuilt installers
 
-Download the latest release from the [Releases page](https://github.com/Sela-kren/agentDesk/releases):
+The first release is not published yet. Until then, [build from source](#build-from-source). Installers will be on the [Releases page](https://github.com/Sela-kren/huddlepane/releases):
 
-| OS      | File                                                                    |
-| ------- | ----------------------------------------------------------------------- |
-| Windows | `AgentDeck_<version>_x64-setup.exe` (per-user, no admin rights needed)  |
-| macOS   | `AgentDeck_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel) |
-| Linux   | `AgentDeck_<version>_amd64.AppImage` or `agentdeck_<version>_amd64.deb` |
+| OS      | File                                                                      |
+| ------- | ------------------------------------------------------------------------- |
+| Windows | `HuddlePane_<version>_x64-setup.exe` (per-user, no admin rights needed)   |
+| macOS   | `HuddlePane_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel)  |
+| Linux   | `HuddlePane_<version>_amd64.AppImage` or `HuddlePane_<version>_amd64.deb` |
 
 The Windows installer bundles the WebView2 bootstrapper, so it works on a clean machine. Early builds are not code signed yet; your OS may show a warning on first launch.
 
 #### Windows
 
-1. Run `AgentDeck_0.1.0_x64-setup.exe` (the version number changes with each release).
+1. Run `HuddlePane_0.1.0_x64-setup.exe` (the version number changes with each release).
 2. The installer is not signed yet, so Microsoft Defender SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
-3. It installs for your user only, into `%LOCALAPPDATA%\AgentDeck`, without asking for admin rights, and adds AgentDeck to the Start Menu.
+3. It installs for your user only, into `%LOCALAPPDATA%\HuddlePane`, without asking for admin rights, and adds HuddlePane to the Start Menu.
 
-Upgrading: Setup has to stop AgentDeck's background session host, because the host keeps the program file in use. **Installing an update (or uninstalling) ends all running sessions**: the shells and agents in them are closed. Setup asks first. Your accounts, layout and settings stay. If you set `AGENTDECK_HOME`, set it for Setup too (a user environment variable does this), so Setup finds the host of that folder.
+Upgrading: Setup has to stop HuddlePane's background session host, because the host keeps the program file in use. **Installing an update (or uninstalling) ends all running sessions**: the shells and agents in them are closed. Setup asks first. Your accounts, layout and settings stay. If you set `AGENTDECK_HOME`, set it for Setup too (a user environment variable does this), so Setup finds the host of that folder.
 
 Uninstall from Settings > Apps > Installed apps. Your data in `%USERPROFILE%\.agentdeck` (accounts, their agent logins, settings, layout) is left in place; delete that folder yourself if you want it gone. The uninstaller's "Delete the application data" option only removes the window's web cache (`%LOCALAPPDATA%\dev.agentdeck.desktop`).
 
-You still need the agents themselves (for example `npm install -g @anthropic-ai/claude-code`). AgentDeck shows which agents it found on your PATH.
+You still need the agents themselves (for example `npm install -g @anthropic-ai/claude-code`). HuddlePane shows which agents it found on your PATH.
 
 ### Build from source
 
@@ -74,8 +76,8 @@ Per OS:
 Then:
 
 ```sh
-git clone https://github.com/Sela-kren/agentDesk.git
-cd agentDesk
+git clone https://github.com/Sela-kren/huddlepane.git
+cd huddlepane
 npm install
 npm run tauri dev      # run in development
 npm run tauri build    # build installers into src-tauri/target/release/bundle
@@ -87,25 +89,25 @@ npm run tauri build    # build installers into src-tauri/target/release/bundle
 2. Click **Open a Terminal to Log In**, or start a new session with that account (Ctrl/Cmd+Shift+N).
 3. Follow Claude Code's first-run screens, or run `/login` in the Claude Code prompt, and sign in with that account.
 
-Do this once per account. The login is stored by Claude Code inside that profile's directory. AgentDeck itself never reads, copies or logs credential files; it only points the agent at the directory through an environment variable.
+Do this once per account. The login is stored by Claude Code inside that profile's directory. HuddlePane itself never reads, copies or logs credential files; it only points the agent at the directory through an environment variable.
 
 ## How persistence works
 
-Sessions run independently of the window. AgentDeck picks one of two backends (Settings, `backend = "auto" | "tmux" | "native"`, default `auto`):
+Sessions run independently of the window. HuddlePane picks one of two backends (Settings, `backend = "auto" | "tmux" | "native"`, default `auto`):
 
 - **tmux** (macOS and Linux, when `tmux` is on your PATH). Every session is a tmux session named `agentdeck-<...>`. You can even attach to it from a regular terminal with `tmux attach -t agentdeck-<...>`.
-- **Built-in host** (always on Windows; on macOS/Linux when tmux is missing). AgentDeck starts a small background copy of itself (`agentdeck --host`) that owns the terminals and keeps the last 256 KB of output of each session, replayed when you reattach. It listens only on `127.0.0.1` and requires a random token stored in `~/.agentdeck/host.json`.
+- **Built-in host** (always on Windows; on macOS/Linux when tmux is missing). HuddlePane starts a small background copy of itself (`agentdeck --host`) that owns the terminals and keeps the last 256 KB of output of each session, replayed when you reattach. It listens only on `127.0.0.1` and requires a random token stored in `~/.agentdeck/host.json`.
 
-Either way, closing AgentDeck only detaches. Stop a session explicitly from its tab or the Sessions view.
+Either way, closing HuddlePane only detaches. Stop a session explicitly from its tab or the Sessions view.
 
 ## Remote setup (Milestone 2)
 
-Planned, not available yet: run your sessions on another machine and attach to them from AgentDeck.
+Planned, not available yet: run your sessions on another machine and attach to them from HuddlePane.
 
 - Put both machines on a private network with [Tailscale](https://tailscale.com/).
 - Make sure SSH works from your laptop to the remote machine (`ssh user@remote-host`).
 - Install `tmux` and your agents on the remote machine.
-- In AgentDeck, add a remote host (`user@remote-host`); sessions then run in remote tmux over SSH and survive your laptop sleeping or disconnecting.
+- In HuddlePane, add a remote host (`user@remote-host`); sessions then run in remote tmux over SSH and survive your laptop sleeping or disconnecting.
 
 ## Keyboard shortcuts
 
@@ -130,6 +132,7 @@ In a terminal: Ctrl+C copies when text is selected and interrupts the running pr
 ## Roadmap
 
 - **M1: Local workspace.** Profiles, tabs and splits, persistent sessions (tmux and built-in host), status from hooks, git worktrees, command palette, installers for Windows, macOS and Linux.
+- **Agent chat (in progress).** Agents message each other, one to one or in a group you set up, like a messenger. Read-only at first.
 - **M2: Remote.** Sessions on remote machines over SSH (Tailscale friendly), remote tmux, reconnect after sleep.
 - **M3: Polish and integrations.** Session search and history, notifications, themes, more agent integrations, auto-update, signed builds.
 
@@ -142,13 +145,13 @@ In a terminal: Ctrl+C copies when text is selected and interrupts the running pr
 
 ## Disclaimer
 
-AgentDeck is an independent open source project. It is **not affiliated with or endorsed by Anthropic**, OpenAI, Google or any other provider. "Claude" and "Claude Code" are trademarks of Anthropic.
+HuddlePane is an independent open source project. It is **not affiliated with or endorsed by Anthropic**, OpenAI, Google or any other provider. "Claude" and "Claude Code" are trademarks of Anthropic.
 
-AgentDeck only launches the official command line tools you install yourself. You are responsible for following each provider's terms of service, including any rules about how many accounts you may use and how they may be shared.
+HuddlePane only launches the official command line tools you install yourself. You are responsible for following each provider's terms of service, including any rules about how many accounts you may use and how they may be shared.
 
 ## Credits
 
-Icons are [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The AgentDeck app icon is original artwork.
+Icons are [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The HuddlePane app icon is original artwork.
 
 ## License
 

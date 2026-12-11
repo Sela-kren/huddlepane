@@ -2,9 +2,9 @@
 name = "agentdeck"
 version = "0.1.0"
 description = "A tabbed, split-pane terminal workspace for running several coding agents side by side"
-authors = ["AgentDeck contributors"]
+authors = ["HuddlePane contributors"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/Sela-kren/agentDesk"
+repository = "https://github.com/Sela-kren/huddlepane"
 edition = "2024"
 default-run = "agentdeck"
 

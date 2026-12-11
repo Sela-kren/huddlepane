@@ -1,8 +1,8 @@
 {
-  "name": "agentdeck",
+  "name": "huddlepane",
   "private": true,
   "version": "0.1.0",
-  "description": "Tabbed, split-pane terminals for running several coding agents side by side",
+  "description": "All your AI coding agents in one place, working together",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "engines": {

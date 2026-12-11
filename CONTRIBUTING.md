@@ -1,6 +1,6 @@
-# Contributing to AgentDeck
+# Contributing to HuddlePane
 
-Thanks for your interest in AgentDeck! Bug reports, ideas, docs and code are all welcome.
+Thanks for your interest in HuddlePane! Bug reports, ideas, docs and code are all welcome.
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -63,7 +63,7 @@ Prefer additive changes. Never rename an existing error code.
 
 ## Security and credentials
 
-AgentDeck must never read, copy, upload or log agent credential files. Pull requests that do will not be accepted. See [SECURITY.md](SECURITY.md). Report vulnerabilities privately, not in public issues.
+HuddlePane must never read, copy, upload or log agent credential files. Pull requests that do will not be accepted. See [SECURITY.md](SECURITY.md). Report vulnerabilities privately, not in public issues.
 
 ## License
 

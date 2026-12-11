@@ -2,28 +2,28 @@
 
 ## Supported versions
 
-AgentDeck is in early development. Only the latest release receives security fixes.
+HuddlePane is in early development. Only the latest release receives security fixes.
 
 ## Credential policy
 
-AgentDeck runs coding agents that are logged in to your accounts. It is designed so that it never handles those credentials:
+HuddlePane runs coding agents that are logged in to your accounts. It is designed so that it never handles those credentials:
 
-- AgentDeck **only sets environment variables** that tell an agent where its config directory is (for example `CLAUDE_CONFIG_DIR=~/.agentdeck/profiles/<name>/`). The agent itself performs login and stores its own credentials there.
-- AgentDeck **never reads, copies, uploads or logs** credential files or any other file the agent writes inside a profile directory. Its own metadata lives in a separate file (`agentdeck-profile.toml`).
-- AgentDeck has no telemetry and makes no network requests of its own, except to the local native host described below.
+- HuddlePane **only sets environment variables** that tell an agent where its config directory is (for example `CLAUDE_CONFIG_DIR=~/.agentdeck/profiles/<name>/`). The agent itself performs login and stores its own credentials there.
+- HuddlePane **never reads, copies, uploads or logs** credential files or any other file the agent writes inside a profile directory. Its own metadata lives in a separate file (`agentdeck-profile.toml`).
+- HuddlePane has no telemetry and makes no network requests of its own, except to the local native host described below.
 - Status files written by the `agentdeck hook` handler contain only a status, the hook event name and a timestamp, never prompts, transcripts or tokens.
-- Deleting a profile in AgentDeck does not touch credentials unless you explicitly choose to remove the profile directory.
+- Deleting a profile in HuddlePane does not touch credentials unless you explicitly choose to remove the profile directory.
 
-Terminal output is shown in the app and, for the built-in host, kept in memory (last 256 KB per session) so it can be replayed on reattach. It is never written to disk by AgentDeck.
+Terminal output is shown in the app and, for the built-in host, kept in memory (last 256 KB per session) so it can be replayed on reattach. It is never written to disk by HuddlePane.
 
 ## Native host model
 
-On Windows (and on macOS/Linux without tmux), sessions are owned by a background copy of AgentDeck, `agentdeck --host`:
+On Windows (and on macOS/Linux without tmux), sessions are owned by a background copy of HuddlePane, `agentdeck --host`:
 
 - It listens on **loopback only** (`127.0.0.1`), on a random port.
 - Every connection must first present a **random token** (UUID v4, 122 bits of randomness) generated when the host starts.
 - Port, token and pid are stored in `~/.agentdeck/host.json`, readable only by your user (file mode `0600` on macOS/Linux; inside your user profile on Windows).
-- Anyone who can read files in your home directory, or run code as your user, can therefore control your sessions. This is the same trust boundary as your shell and tmux socket. AgentDeck does not defend against malware already running as your user.
+- Anyone who can read files in your home directory, or run code as your user, can therefore control your sessions. This is the same trust boundary as your shell and tmux socket. HuddlePane does not defend against malware already running as your user.
 
 With the tmux backend, sessions are protected by tmux's own per-user socket permissions.
 

@@ -1,4 +1,4 @@
-; AgentDeck NSIS installer hooks (see bundle.windows.nsis.installerHooks).
+; HuddlePane NSIS installer hooks (see bundle.windows.nsis.installerHooks).
 ;
 ; The session host (`agentdeck.exe --host`) keeps running after the window
 ; closes, and keeps the installed exe locked. Before Setup replaces the exe
@@ -14,7 +14,7 @@
 ;
 ; Anything from the installed exe that is still running afterwards (an open
 ; window, or a host with another data folder) is caught by the standard
-; "AgentDeck is running" check that runs right after these hooks. That check
+; "HuddlePane is running" check that runs right after these hooks. That check
 ; uses the Windows Restart Manager on "$INSTDIR\agentdeck.exe" only, so
 ; copies of agentdeck.exe started from any other path are never affected.
 ;
@@ -27,11 +27,11 @@
     ${If} $0 == "0"
       ${IfNot} ${Silent}
       ${AndIf} $PassiveMode != 1
-        ${If} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "AgentDeck sessions are still running in the background. Setup has to stop them to continue, which closes the shells and agents running in them.$\n$\nClick OK to stop them, or Cancel to quit Setup." IDCANCEL`
+        ${If} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "HuddlePane sessions are still running in the background. Setup has to stop them to continue, which closes the shells and agents running in them.$\n$\nClick OK to stop them, or Cancel to quit Setup." IDCANCEL`
           Abort
         ${EndIf}
       ${EndIf}
-      DetailPrint "Stopping the AgentDeck session host..."
+      DetailPrint "Stopping the HuddlePane session host..."
       nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --stop-host'
       Pop $0
     ${EndIf}
