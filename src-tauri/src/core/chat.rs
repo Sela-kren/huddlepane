@@ -411,6 +411,22 @@ fn invalid(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::InvalidName, message)
 }
 
+/// `None` when it is missing or blank.
+fn filled(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A project folder the user picked.
+fn existing_folder(text: &str) -> AppResult<String> {
+    let dir = super::expand_home(text);
+    if dir.is_relative() || !dir.is_dir() {
+        return Err(AppError::io(format!(
+            "The folder {text} does not exist. Pick an existing folder."
+        )));
+    }
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 fn validate_bot_name(name: &str) -> AppResult<String> {
     let name = name.trim();
     let bad_char = |c: char| c.is_whitespace() || c.is_control() || "@<>\"'`".contains(c);
@@ -844,28 +860,11 @@ impl ChatService {
     }
 
     pub fn chat_create(&self, req: CreateChatRequest) -> AppResult<ChatDetail> {
-        let filled = |s: &Option<String>| -> Option<String> {
-            s.as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        };
-        let cwd = match filled(&req.cwd) {
-            Some(text) => {
-                let dir = super::expand_home(&text);
-                if dir.is_relative() || !dir.is_dir() {
-                    return Err(AppError::io(format!(
-                        "The folder {text} does not exist. Pick an existing folder."
-                    )));
-                }
-                Some(dir.to_string_lossy().into_owned())
-            }
-            None => None,
-        };
+        let cwd = filled(&req.cwd).map(existing_folder).transpose()?;
         let mut st = self.lock();
         let ids = Self::check_members(&st, req.kind, &req.bot_ids)?;
         let name = match filled(&req.name) {
-            Some(n) => validate_chat_name(&n)?,
+            Some(n) => validate_chat_name(n)?,
             None => {
                 let names: Vec<&str> = ids
                     .iter()
@@ -900,9 +899,15 @@ impl ChatService {
         Ok(detail)
     }
 
-    /// Rename a chat and set its bots. A change starts new agent
-    /// conversations, with the history replayed.
-    pub fn chat_update(&self, id: &str, name: &str, bot_ids: &[String]) -> AppResult<ChatDetail> {
+    /// Rename a chat, set its project folder (`None` = just talk) and its bots.
+    /// A change starts new agent conversations, with the history replayed.
+    pub fn chat_update(
+        &self,
+        id: &str,
+        name: &str,
+        cwd: Option<String>,
+        bot_ids: &[String],
+    ) -> AppResult<ChatDetail> {
         let name = validate_chat_name(name)?;
         let mut st = self.lock();
         let kind = st.chat(id)?.file.kind;
@@ -911,12 +916,18 @@ impl ChatService {
         if rec.run.is_some() {
             return Err(busy(&rec.file.name));
         }
+        // A folder that stays may be gone by now; that must not block a rename.
+        let cwd = match filled(&cwd) {
+            same if same == rec.file.cwd.as_deref() => rec.file.cwd.clone(),
+            other => other.map(existing_folder).transpose()?,
+        };
         let same_bots = rec.file.members.iter().map(|m| &m.bot_id).eq(ids.iter());
-        if same_bots && rec.file.name == name {
+        if same_bots && rec.file.name == name && rec.file.cwd == cwd {
             return Ok(rec.detail());
         }
         let mut file = rec.file.clone();
         file.name = name;
+        file.cwd = cwd;
         file.members = ids.iter().map(|id| Member::new(id)).collect();
         file.pending.retain(|p| ids.contains(p));
         self.save_chat(&file)?;

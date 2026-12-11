@@ -56,14 +56,27 @@
 .chat-bots .codicon[class*='codicon-'] {
   font-size: 11px;
 }
+.chat-folder-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 12px;
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--dim);
+}
+.chat-folder-bar > .none {
+  white-space: nowrap;
+}
 .chat-folder {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: 0 1 auto;
-  min-width: 26px;
-  max-width: 180px;
+  min-width: 0;
   height: 22px;
+  margin-left: -5px;
   padding: 0 5px;
   border-radius: 5px;
   color: var(--dim);
@@ -72,10 +85,21 @@
   background: var(--toolbar-hover);
   color: var(--fg);
 }
-.chat-folder span:last-child {
+.chat-folder span.start,
+.chat-folder span.end {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
+}
+.chat-folder span.start {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.chat-folder span.end {
+  flex: 0 0 auto;
+  max-width: 70%;
+  margin-left: -6px;
+  color: var(--fg);
 }
 
 /* ---- Messages -------------------------------------------------------------- */
@@ -459,7 +483,6 @@
   }
   .chat-bots,
   .chat-avatar,
-  .chat-folder span:last-child,
   .chat-paused .msg {
     display: none;
   }

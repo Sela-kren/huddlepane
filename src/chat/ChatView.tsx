@@ -1,10 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { continueChat, editChatDialog, sendChat, stopChat } from '../app/chatCommands';
-import { reportError } from '../app/commands';
+import {
+  chatFolderMenuItems,
+  continueChat,
+  editChatDialog,
+  pickChatFolder,
+  sendChat,
+  stopChat,
+} from '../app/chatCommands';
+import { newShell } from '../app/commands';
 import { Codicon } from '../components/primitives';
 import { IconButton } from '../components/views/common';
-import { openFolder, toAppError } from '../ipc/api';
+import { toAppError } from '../ipc/api';
 import type { Bot, ChatDetail, ChatMessage } from '../ipc/types';
 import { useChatsStore } from '../stores/chats';
 import { useUiStore } from '../stores/ui';
@@ -116,6 +123,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
       }}
     >
       <ChatHeader chat={chat} bots={bots} />
+      <FolderBar chat={chat} bots={bots} />
       <div className="chat-log-wrap">
         <div
           ref={logRef}
@@ -174,8 +182,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
 }
 
 function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
-  const { cwd } = chat;
-  const editors = editorsIn(cwd, bots);
+  const editors = editorsIn(chat.cwd, bots);
   return (
     <header className="chat-header">
       <span className="chat-header-icon">
@@ -196,26 +203,62 @@ function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
           );
         })}
       </ul>
-      {cwd && (
-        <button
-          type="button"
-          className="chat-folder"
-          title={`${cwd}\n${folderAccess(bots)} Click to open it.`}
-          onClick={() => {
-            openFolder(cwd).catch((err: unknown) => reportError(err, 'Could not open the folder'));
-          }}
-        >
-          <Codicon name="folder" />
-          <span>
-            {cwd
-              .split(/[\\/]+/)
-              .filter(Boolean)
-              .pop() ?? cwd}
-          </span>
-        </button>
-      )}
       <IconButton icon="edit" label="Edit Chat..." onClick={() => editChatDialog(chat.id)} />
     </header>
+  );
+}
+
+/** Where the bots work, like the path of a terminal. */
+function FolderBar({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
+  const { cwd } = chat;
+  const busy = chat.state === 'working';
+  if (!cwd) {
+    return (
+      <div className="chat-folder-bar">
+        <Codicon name="folder" />
+        <span className="none">No folder</span>
+        <button
+          type="button"
+          className="link"
+          disabled={busy}
+          onClick={() => void pickChatFolder(chat.id)}
+        >
+          Open Folder...
+        </button>
+      </div>
+    );
+  }
+  // The end of a path says most, so a long one is cut before its last folder.
+  const cut = Math.max(cwd.replace(/[\\/]+$/, '').search(/[\\/][^\\/]*$/), 0);
+  return (
+    <div className="chat-folder-bar">
+      <button
+        type="button"
+        className="chat-folder"
+        title={`${cwd}\n${folderAccess(bots)}`}
+        aria-label={`Folder ${cwd}`}
+        aria-haspopup="menu"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          useUiStore.getState().openMenu({
+            x: r.left,
+            y: r.bottom + 2,
+            items: chatFolderMenuItems(chat.id),
+            returnFocus: e.currentTarget,
+          });
+        }}
+      >
+        <Codicon name="folder" />
+        <span className="start">{cwd.slice(0, cut)}</span>
+        <span className="end">{cwd.slice(cut)}</span>
+        <Codicon name="chevron-down" />
+      </button>
+      <IconButton
+        icon="terminal"
+        label="Open Terminal Here"
+        onClick={() => void newShell(undefined, cwd)}
+      />
+    </div>
   );
 }
 

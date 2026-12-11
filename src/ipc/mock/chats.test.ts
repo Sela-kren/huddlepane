@@ -136,12 +136,29 @@ describe('mock chats', () => {
     const ann = await t.bot('Ann');
     const c = await t.create('direct', [ann]);
     await t.send(c.id, 'hello');
-    const edit = t.b.handle('chat_update', { id: c.id, name: 'New', botIds: [ann.id] });
+    const edit = t.b.handle('chat_update', {
+      id: c.id,
+      name: 'New',
+      cwd: null,
+      botIds: [ann.id],
+    });
     expect((await rejects(edit)).code).toBe('chat_busy');
     const save = t.b.handle('bot_save', { ...ann, role: 'x' });
     expect((await rejects(save)).code).toBe('chat_busy');
     const rename = t.b.handle('profile_rename', { name: t.profile, newName: 'other' });
     expect((await rejects(rename)).code).toBe('profile_in_use');
+  });
+
+  it('changes the folder of a chat', async () => {
+    const t = await setup();
+    const ann = await t.bot('Ann');
+    const c = await t.create('direct', [ann]);
+    const set = (cwd: string | null) =>
+      t.b.handle('chat_update', { id: c.id, name: c.name, cwd, botIds: [ann.id] });
+    await set('/code/app');
+    expect((await t.get(c.id)).cwd).toBe('/code/app');
+    await set(null);
+    expect((await t.get(c.id)).cwd).toBeNull();
   });
 
   it('guards bots', async () => {

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use the logins you already have: on first start HuddlePane offers the Claude Code, Codex and Gemini CLI logins found on the computer. They are used where they are, so login, history and settings are kept and nothing is copied. Also under Accounts, Use Existing Accounts.
 - Agent chat: make bots from your Claude Code accounts and let them talk, one to one or in a group. In a group, `@Name` or `@all` picks who answers and bots can hand work to each other. Bots remember the conversation, can read the chat's project folder but not change files (unless you allow it) or run commands, and pause after 10 replies in a row. Stop and Continue at any time.
 - Remote sessions: add a machine under Settings, then start an agent or shell on it over SSH. Sessions run in remote tmux, reconnect after sleep or a network change, and are still listed after a restart. Your accounts are not sent to the machine.
+- Every chat shows its project folder. Pick or change the folder at any time, or open a terminal there.
 - Unread counts on chats and on the Chats icon.
 - Chat bots can be allowed to change files in the chat's project folder. Off by default, and they still cannot run commands.
 - Desktop notifications when a session or a chat needs you, and, if you turn it on in Settings, when it finishes.

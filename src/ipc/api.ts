@@ -268,8 +268,9 @@ export const chatCreate = (args: CreateChatArgs) =>
     botIds: args.botIds,
   });
 
-export const chatUpdate = (id: string, name: string, botIds: string[]) =>
-  call<ChatDetail>('chat_update', { id, name, botIds });
+/** `cwd` null takes the project folder off. */
+export const chatUpdate = (id: string, name: string, cwd: string | null, botIds: string[]) =>
+  call<ChatDetail>('chat_update', { id, name, cwd, botIds });
 
 export const chatDelete = (id: string) => callVoid('chat_delete', { id });
 

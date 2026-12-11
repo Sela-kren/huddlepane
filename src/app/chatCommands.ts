@@ -1,12 +1,22 @@
 /** User-level chat operations, like `commands.ts` for sessions. */
-import { botDelete, chatContinue, chatDelete, chatSend, chatStop } from '../ipc/api';
+import { folderAccess } from '../chat/access';
+import {
+  botDelete,
+  chatContinue,
+  chatDelete,
+  chatSend,
+  chatStop,
+  chatUpdate,
+  openFolder,
+  pickFolder,
+} from '../ipc/api';
 import type { Bot, ChatKind } from '../ipc/types';
 import { chatTabId } from '../panes/tree';
 import { getBot, getChat, isBotAccount, useChatsStore } from '../stores/chats';
 import { useLayoutStore } from '../stores/layout';
 import { useProfilesStore } from '../stores/profiles';
 import { useUiStore, type ChatDialogState, type MenuEntry } from '../stores/ui';
-import { reportError, toast } from './commands';
+import { newShell, reportError, toast } from './commands';
 
 export function openChatTab(id: string, groupId?: string | null): void {
   useLayoutStore.getState().open(chatTabId(id), groupId);
@@ -47,6 +57,35 @@ export function editBotDialog(bot: Bot): void {
 export function editChatDialog(id: string): void {
   const chat = getChat(id);
   if (chat) useUiStore.getState().openDialog({ kind: 'chat', chat });
+}
+
+/** Move a chat to another project folder; `null` takes the folder off. */
+async function setChatFolder(id: string, cwd: string | null): Promise<void> {
+  const chat = getChat(id);
+  if (!chat) return;
+  try {
+    const store = useChatsStore.getState();
+    store.applyDetail(await chatUpdate(id, chat.name, cwd, chat.botIds));
+    await store.refresh();
+    const bots = store.bots.filter((b) => chat.botIds.includes(b.id));
+    toast(
+      cwd
+        ? `${chat.name} now works in ${cwd}. ${folderAccess(bots)}`
+        : `${chat.name} has no project folder now. The bots just talk.`,
+    );
+  } catch (err) {
+    reportError(err, 'Could not change the folder');
+  }
+}
+
+/** Ask for the project folder of a chat. */
+export async function pickChatFolder(id: string): Promise<void> {
+  try {
+    const folder = await pickFolder();
+    if (folder && folder !== getChat(id)?.cwd) await setChatFolder(id, folder);
+  } catch (err) {
+    reportError(err, 'Could not pick a folder');
+  }
 }
 
 /** Post a message. False when it could not be sent (the draft is kept). */
@@ -150,6 +189,8 @@ export function chatMenuItems(id: string): MenuEntry[] {
       run: () => void continueChat(id),
     },
     'separator',
+    ...chatFolderMenuItems(id),
+    'separator',
     { id: 'edit', label: 'Edit Chat...', icon: 'edit', run: () => editChatDialog(id) },
     {
       id: 'delete',
@@ -157,6 +198,47 @@ export function chatMenuItems(id: string): MenuEntry[] {
       icon: 'trash',
       danger: true,
       run: () => confirmDeleteChat(id),
+    },
+  ];
+}
+
+/** What to do with the project folder of a chat. */
+export function chatFolderMenuItems(id: string): MenuEntry[] {
+  const chat = getChat(id);
+  if (!chat) return [];
+  const { cwd } = chat;
+  const busy = chat.state === 'working';
+  const pick: MenuEntry = {
+    id: 'folder',
+    label: cwd ? 'Change Folder...' : 'Open Folder...',
+    icon: 'folder-opened',
+    disabled: busy,
+    run: () => void pickChatFolder(id),
+  };
+  if (!cwd) return [pick];
+  return [
+    {
+      id: 'terminal',
+      label: 'Open Terminal Here',
+      icon: 'terminal',
+      run: () => void newShell(undefined, cwd),
+    },
+    {
+      id: 'reveal',
+      label: 'Show Folder',
+      icon: 'folder',
+      run: () => {
+        openFolder(cwd).catch((err: unknown) => reportError(err, 'Could not open the folder'));
+      },
+    },
+    'separator',
+    pick,
+    {
+      id: 'none',
+      label: 'Use No Folder',
+      icon: 'close',
+      disabled: busy,
+      run: () => void setChatFolder(id, null),
     },
   ];
 }

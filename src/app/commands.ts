@@ -154,9 +154,12 @@ function shellCwd(): string | null {
   return localCwd(activeSession()) ?? useUiStore.getState().env?.homeDir ?? lastCwd();
 }
 
-/** New plain shell next to the active session, or in the home folder. No dialog. */
-export async function newShell(split?: Edge): Promise<void> {
-  const cwd = shellCwd();
+/**
+ * New plain shell in `folder`, else next to the active session or in the home
+ * folder. No dialog.
+ */
+export async function newShell(split?: Edge, folder?: string): Promise<void> {
+  const cwd = folder ?? shellCwd();
   if (!cwd) {
     newSessionDialog({ profile: null });
     return;

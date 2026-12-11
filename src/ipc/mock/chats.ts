@@ -138,7 +138,7 @@ export class MockChats {
         return this.create(kind, str('name'), str('cwd'), ids());
       }
       case 'chat_update':
-        return this.update(str('id'), str('name'), ids());
+        return this.update(str('id'), str('name'), str('cwd'), ids());
       case 'chat_delete': {
         const c = this.chat(str('id'));
         this.stop(c);
@@ -309,12 +309,13 @@ export class MockChats {
     return this.detail(c);
   }
 
-  private update(id: string, name: string, botIds: string[]): ChatDetail {
+  private update(id: string, name: string, cwd: string, botIds: string[]): ChatDetail {
     const c = this.chat(id);
     if (!name) throw err('invalid_name', 'Chat names need 1 to 64 characters.');
     const ids = this.checkBots(c.kind, botIds);
     if (this.rt(id).timer) throw this.busy(c);
     c.name = name;
+    c.cwd = cwd || null;
     c.botIds = ids;
     c.pending = c.pending.filter((p) => ids.includes(p));
     this.host.changed(id);

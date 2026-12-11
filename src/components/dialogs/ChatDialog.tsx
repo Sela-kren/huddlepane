@@ -25,7 +25,7 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
   const [kind, setKind] = useState<ChatKind>(chat?.kind ?? draft?.kind ?? 'direct');
   const [botIds, setBotIds] = useState<string[]>(draft?.botIds ?? chat?.botIds ?? []);
   const [name, setName] = useState(draft?.name ?? chat?.name ?? '');
-  const [cwd, setCwd] = useState(draft?.cwd ?? '');
+  const [cwd, setCwd] = useState(draft?.cwd ?? chat?.cwd ?? '');
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -49,7 +49,7 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
     try {
       const store = useChatsStore.getState();
       if (chat) {
-        store.applyDetail(await chatUpdate(chat.id, name.trim(), botIds));
+        store.applyDetail(await chatUpdate(chat.id, name.trim(), cwd.trim() || null, botIds));
       } else {
         const created = await chatCreate({
           kind,
@@ -202,37 +202,29 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
         />
       </div>
 
-      {chat ? (
-        <div className="field">
-          <span className="field-label">Project folder</span>
-          <span className="hint">{chat.cwd ?? 'None. The bots just talk.'}</span>
-          {chat.cwd && <span className="hint">{access}</span>}
+      <div className="field">
+        <label htmlFor="chat-cwd">
+          Project folder <span style={{ fontWeight: 400, color: 'var(--dim)' }}>(optional)</span>
+        </label>
+        <div className="row">
+          <input
+            id="chat-cwd"
+            className="input"
+            style={{ flex: 1 }}
+            value={cwd}
+            placeholder="Leave empty to just talk"
+            spellCheck={false}
+            onChange={(e) => {
+              setCwd(e.target.value);
+              setError(null);
+            }}
+          />
+          <button type="button" className="btn secondary" onClick={() => void browse()}>
+            Browse...
+          </button>
         </div>
-      ) : (
-        <div className="field">
-          <label htmlFor="chat-cwd">
-            Project folder <span style={{ fontWeight: 400, color: 'var(--dim)' }}>(optional)</span>
-          </label>
-          <div className="row">
-            <input
-              id="chat-cwd"
-              className="input"
-              style={{ flex: 1 }}
-              value={cwd}
-              placeholder="Leave empty to just talk"
-              spellCheck={false}
-              onChange={(e) => {
-                setCwd(e.target.value);
-                setError(null);
-              }}
-            />
-            <button type="button" className="btn secondary" onClick={() => void browse()}>
-              Browse...
-            </button>
-          </div>
-          <span className="hint">{access}</span>
-        </div>
-      )}
+        <span className="hint">{access}</span>
+      </div>
     </Modal>
   );
 }

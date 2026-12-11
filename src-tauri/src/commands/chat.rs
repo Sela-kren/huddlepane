@@ -61,9 +61,13 @@ pub async fn chat_update(
     core: CoreState<'_>,
     id: String,
     name: String,
+    cwd: Option<String>,
     bot_ids: Vec<String>,
 ) -> Result<ChatDetail, AppError> {
-    blocking(&core, move |c| c.chats().chat_update(&id, &name, &bot_ids)).await
+    blocking(&core, move |c| {
+        c.chats().chat_update(&id, &name, cwd, &bot_ids)
+    })
+    .await
 }
 
 #[tauri::command]

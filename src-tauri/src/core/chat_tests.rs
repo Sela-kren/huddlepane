@@ -281,10 +281,43 @@ fn a_bot_in_a_chat_cannot_be_deleted() {
     assert_eq!(err.code, ErrorCode::BotInUse);
     assert!(err.message.contains("Coder, Reviewer"));
     f.svc
-        .chat_update(&id, "Solo", std::slice::from_ref(&f.coder.id))
+        .chat_update(&id, "Solo", None, std::slice::from_ref(&f.coder.id))
         .unwrap();
     f.svc.bot_delete(&f.reviewer.id).unwrap();
     assert_eq!(f.svc.bots_list().len(), 2);
+}
+
+#[test]
+fn a_chat_can_change_its_folder() {
+    let f = Fixture::new();
+    let dir = TempDir::new();
+    let path = dir.path().to_string_lossy().into_owned();
+    let id = f.chat(ChatKind::Direct, &[&f.coder]);
+    f.send(&id, "one");
+    let bots = std::slice::from_ref(&f.coder.id);
+    let set = |cwd: Option<&str>| {
+        let name = f.svc.chat_get(&id).unwrap().summary.name;
+        f.svc.chat_update(&id, &name, cwd.map(str::to_string), bots)
+    };
+
+    assert_eq!(set(Some("no/such/folder")).unwrap_err().code, ErrorCode::Io);
+    let d = set(Some(&path)).unwrap();
+    assert_eq!(d.summary.cwd.as_ref(), Some(&path));
+    assert_eq!(f.reloaded().chat_get(&id).unwrap().summary.cwd, Some(path));
+
+    // Claude keeps conversations per folder, so a new one starts there and
+    // gets the history.
+    f.send(&id, "two");
+    let turns = f.script.turns();
+    assert_eq!(turns[1].1.cwd, dir.path());
+    assert!(!turns[1].1.resume && turns[1].1.prompt.contains("one"));
+
+    // A folder that is gone does not block a rename, and can be taken off.
+    let gone = dir.path().to_string_lossy().into_owned();
+    drop(dir);
+    let renamed = f.svc.chat_update(&id, "Renamed", Some(gone.clone()), bots);
+    assert_eq!(renamed.unwrap().summary.cwd, Some(gone));
+    assert!(set(None).unwrap().summary.cwd.is_none());
 }
 
 #[test]
@@ -615,7 +648,7 @@ fn stopped_bot_speaks_first_on_continue() {
     assert!(f.svc.profile_busy("work") && f.svc.profile_busy("home"));
     let busy = f
         .svc
-        .chat_update(&id, "x", std::slice::from_ref(&f.coder.id));
+        .chat_update(&id, "x", None, std::slice::from_ref(&f.coder.id));
     assert_eq!(busy.unwrap_err().code, ErrorCode::ChatBusy);
     let busy = f
         .svc
