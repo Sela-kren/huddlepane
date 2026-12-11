@@ -542,6 +542,11 @@ fn app_restart() {
     eventually("connected", || f.link() == LinkState::Connected);
     assert_eq!(f.status(&s), SessionStatus::Idle);
     assert_eq!(f.status(&gone), SessionStatus::Stopped);
+    // Saved a moment after the link is up.
+    eventually("saved", || {
+        let file = AppPaths::at(f.tmp.path().join("home")).sessions_file();
+        std::fs::read_to_string(file).is_ok_and(|t| t.contains("\"stopped\""))
+    });
     // Stays so after another restart, reachable or not.
     let (core, _) = start_core(&f.tmp, &f.ssh);
     let all = core.sessions_list().unwrap();
