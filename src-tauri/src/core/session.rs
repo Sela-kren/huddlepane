@@ -28,6 +28,9 @@ pub mod events {
     /// Payload: `{ "id": string | null }`: the chat that changed, or `null` when
     /// the list of bots did.
     pub const CHAT_CHANGED: &str = "chat-changed";
+    /// No payload. The list of remote machines, or whether one can be
+    /// reached, changed.
+    pub const MACHINES_CHANGED: &str = "machines-changed";
 }
 
 /// Coarse agent state, driven by `agentdeck hook` status files.
@@ -43,6 +46,9 @@ pub enum SessionStatus {
     Waiting,
     /// The process has exited.
     Stopped,
+    /// Remote sessions only: the machine cannot be reached right now. The
+    /// process is probably still running there.
+    Disconnected,
 }
 
 /// Which persistence backend owns a session.
@@ -51,6 +57,8 @@ pub enum SessionStatus {
 pub enum BackendKind {
     Tmux,
     Native,
+    /// tmux on another machine, over SSH (see `core::remote`).
+    Remote,
 }
 
 /// A session as exchanged with the frontend.
@@ -69,6 +77,9 @@ pub struct Session {
     /// Command override. `None` = the profile's agent, or the default shell.
     pub command: Option<String>,
     pub backend: BackendKind,
+    /// Id of the machine a remote session runs on, `None` = this computer.
+    #[serde(default)]
+    pub machine: Option<String>,
     /// Name inside the backend: `agentdeck-<...>` for tmux, host session id
     /// for native.
     pub backend_name: String,
@@ -405,6 +416,7 @@ mod tests {
             worktree: None,
             command: None,
             backend: BackendKind::Native,
+            machine: None,
             backend_name: backend_name_for("n"),
             status: SessionStatus::Idle,
             git_branch: None,
@@ -419,6 +431,7 @@ mod tests {
             "worktree",
             "command",
             "backend",
+            "machine",
             "backendName",
             "status",
             "gitBranch",
@@ -455,6 +468,7 @@ mod tests {
             worktree: None,
             command: None,
             backend: BackendKind::Native,
+            machine: None,
             backend_name: backend_name.into(),
             status,
             git_branch: None,
@@ -507,6 +521,23 @@ mod tests {
         assert_eq!(reg.get("2").unwrap().backend_name, "agentdeck-b");
         std::fs::write(&file, b"garbage").unwrap();
         assert!(SessionRegistry::load(file).list().is_empty());
+    }
+
+    /// A `sessions.json` written before remote sessions existed.
+    #[test]
+    fn old_sessions_still_load() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let file = tmp.path().join("sessions.json");
+        std::fs::write(
+            &file,
+            br#"{"version":1,"sessions":[{"id":"1","name":"a","profile":"work","cwd":"/w",
+                "worktree":null,"command":null,"backend":"tmux","backendName":"agentdeck-a",
+                "status":"idle","gitBranch":null,"createdAt":"2026-01-01T00:00:00Z"}]}"#,
+        )
+        .unwrap();
+        let s = SessionRegistry::load(file).get("1").unwrap();
+        assert_eq!(s.machine, None);
+        assert_eq!(s.backend, BackendKind::Tmux);
     }
 
     #[test]

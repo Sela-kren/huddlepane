@@ -85,7 +85,13 @@ export function AddAccountDialog() {
         <label htmlFor="acct-name">Name</label>
         <div className="row">
           <AccountBadge
-            profile={{ name: name || '?', color, agent: { type: 'claude' }, configDir: '' }}
+            profile={{
+              name: name || '?',
+              color,
+              agent: { type: 'claude' },
+              configDir: '',
+              linked: false,
+            }}
             size="lg"
           />
           <input

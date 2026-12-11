@@ -9,7 +9,7 @@ HuddlePane is a desktop app for Windows, macOS and Linux that runs several Claud
   <img alt="HuddlePane: two Claude Code accounts and two shells in split panes" src="docs/screenshot-dark.png">
 </picture>
 
-> **Status:** early development (Milestone 1). Expect breaking changes. HuddlePane was called AgentDeck before, so the program file, its commands and the data folder are still named `agentdeck`.
+> **Status:** early development. Expect breaking changes. HuddlePane was called AgentDeck before, so the program file, its commands and the data folder are still named `agentdeck`.
 
 ## What it is
 
@@ -86,6 +86,8 @@ npm run tauri build    # build installers into src-tauri/target/release/bundle
 
 ## First-time login per account
 
+Already logged in to Claude Code, Codex or Gemini CLI on this computer? On first start HuddlePane asks whether to use that login. It is used where it is and nothing is copied. Later: **Accounts**, then **Use Existing Accounts**. To add another account:
+
 1. Open the Accounts view and add an account (Ctrl/Cmd+Shift+A), for example `work` with agent **Claude Code**.
 2. Click **Open a Terminal to Log In**, or start a new session with that account (Ctrl/Cmd+Shift+N).
 3. Follow Claude Code's first-run screens, or run `/login` in the Claude Code prompt, and sign in with that account.
@@ -100,7 +102,7 @@ Let your Claude Code accounts talk to each other and to you.
 2. Start a **direct chat** (two bots take turns by themselves) or a **group**. In a group, write `@Name` or `@all` to pick who answers; with no mention the main bot answers. Bots can `@mention` each other to pass work on.
 3. Pick a project folder if the bots should read your files.
 
-Bots can read and search that folder, but they cannot change files or run commands. A chat pauses after 10 bot replies in a row, and you can stop it at any time. Every reply counts toward the usage limits of the bot's account. Chats run while HuddlePane is open; their history is kept in `~/.agentdeck/chats/`. Only Claude Code accounts can be bots for now.
+Bots can read and search that folder, but they cannot run commands. They cannot change files either, unless you turn on **Can change files** for a bot; it then edits files in that folder without asking. A chat pauses after 10 bot replies in a row, and you can stop it at any time. Every reply counts toward the usage limits of the bot's account. Chats run while HuddlePane is open; their history is kept in `~/.agentdeck/chats/`. Only Claude Code accounts can be bots for now.
 
 ## How persistence works
 
@@ -111,41 +113,42 @@ Sessions run independently of the window. HuddlePane picks one of two backends (
 
 Either way, closing HuddlePane only detaches. Stop a session explicitly from its tab or the Sessions view.
 
-## Remote setup (Milestone 2)
+## Remote setup
 
-Planned, not available yet: run your sessions on another machine and attach to them from HuddlePane.
+Run sessions on another machine and attach to them from HuddlePane. This is new and has not been tested on many setups yet.
 
-- Put both machines on a private network with [Tailscale](https://tailscale.com/).
-- Make sure SSH works from your laptop to the remote machine (`ssh user@remote-host`).
-- Install `tmux` and your agents on the remote machine.
-- In HuddlePane, add a remote host (`user@remote-host`); sessions then run in remote tmux over SSH and survive your laptop sleeping or disconnecting.
+- If the machine is not on your network, put both on a private network with [Tailscale](https://tailscale.com/).
+- Make sure you can sign in with an SSH key or Tailscale SSH (`ssh user@remote-host`).
+- Install `tmux` and your agents on the remote machine (macOS or Linux).
+- In Settings, under Remote Machines, add it (`user@host`) and press Test. Then pick it under "Run on" in New Session. Sessions run in remote tmux and reconnect by themselves. Agents use the login already on that machine.
 
 ## Keyboard shortcuts
 
-| Action           | Windows / Linux  | macOS          |
-| ---------------- | ---------------- | -------------- |
-| New session      | Ctrl+Shift+N     | Cmd+Shift+N    |
-| New shell        | Ctrl+Shift+T     | Cmd+Shift+T    |
-| Add account      | Ctrl+Shift+A     | Cmd+Shift+A    |
-| Split right      | Ctrl+\           | Cmd+\          |
-| Split down       | Ctrl+Shift+\     | Cmd+Shift+\    |
-| Close tab        | Ctrl+W           | Cmd+W          |
-| Next tab         | Ctrl+Tab         | Ctrl+Tab       |
-| Previous tab     | Ctrl+Shift+Tab   | Ctrl+Shift+Tab |
-| Focus pane       | Alt+Arrow        | Alt+Arrow      |
-| Maximize pane    | Ctrl+Shift+M     | Cmd+Shift+M    |
-| Command palette  | Ctrl+Shift+P     | Cmd+Shift+P    |
-| Toggle sidebar   | Ctrl+B           | Cmd+B          |
-| Focus tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
+| Action               | Windows / Linux  | macOS          |
+| -------------------- | ---------------- | -------------- |
+| New session          | Ctrl+Shift+N     | Cmd+Shift+N    |
+| New shell            | Ctrl+Shift+T     | Cmd+Shift+T    |
+| Add account          | Ctrl+Shift+A     | Cmd+Shift+A    |
+| Split right          | Ctrl+\           | Cmd+\          |
+| Split down           | Ctrl+Shift+\     | Cmd+Shift+\    |
+| Close tab            | Ctrl+W           | Cmd+W          |
+| Next tab             | Ctrl+Tab         | Ctrl+Tab       |
+| Previous tab         | Ctrl+Shift+Tab   | Ctrl+Shift+Tab |
+| Focus pane           | Alt+Arrow        | Alt+Arrow      |
+| Maximize pane        | Ctrl+Shift+M     | Cmd+Shift+M    |
+| Command palette      | Ctrl+Shift+P     | Cmd+Shift+P    |
+| Search all terminals | Ctrl+Shift+F     | Cmd+Shift+F    |
+| Toggle sidebar       | Ctrl+B           | Cmd+B          |
+| Focus tab 1 to 9     | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
 
 In a terminal: Ctrl+C copies when text is selected and interrupts the running program otherwise; Ctrl+V pastes (Ctrl+Shift+C and Ctrl+Shift+V work too); Ctrl+F finds in the terminal. On macOS use Cmd+C, Cmd+V and Cmd+F.
 
 ## Roadmap
 
 - **M1: Local workspace.** Profiles, tabs and splits, persistent sessions (tmux and built-in host), status from hooks, git worktrees, command palette, installers for Windows, macOS and Linux.
-- **Agent chat.** Agents message each other, one to one or in a group. Next: bots that may edit files, Codex and Gemini bots, unread badges.
+- **Agent chat.** Agents message each other, one to one or in a group. Next: Codex and Gemini bots.
 - **M2: Remote.** Sessions on remote machines over SSH (Tailscale friendly), remote tmux, reconnect after sleep.
-- **M3: Polish and integrations.** Session search and history, notifications, themes, more agent integrations, auto-update, signed builds.
+- **M3: Polish and integrations.** Session history, more agent integrations, auto-update, signed builds.
 
 ## Documentation
 

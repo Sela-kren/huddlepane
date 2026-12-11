@@ -25,6 +25,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    css: true, // themes.test.ts reads the style sheets
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
   },
 });

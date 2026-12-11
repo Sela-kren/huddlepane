@@ -22,6 +22,12 @@ export const KEYBINDINGS: readonly Keybinding[] = [
   { id: 'pane.focus', title: 'Focus pane', other: 'Alt+Arrow', mac: 'Alt+Arrow' },
   { id: 'pane.maximize', title: 'Maximize pane', other: 'Ctrl+Shift+M', mac: 'Cmd+Shift+M' },
   { id: 'palette.open', title: 'Command palette', other: 'Ctrl+Shift+P', mac: 'Cmd+Shift+P' },
+  {
+    id: 'terminal.searchAll',
+    title: 'Search all terminals',
+    other: 'Ctrl+Shift+F',
+    mac: 'Cmd+Shift+F',
+  },
   { id: 'sidebar.toggle', title: 'Toggle sidebar', other: 'Ctrl+B', mac: 'Cmd+B' },
 ];
 

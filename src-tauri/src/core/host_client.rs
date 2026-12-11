@@ -480,6 +480,13 @@ pub fn spawn_detached_host(exe: &std::path::Path, paths: &AppPaths) -> io::Resul
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if std::env::var_os(super::session::ENV_SESSION_ID).is_some() {
+            // Started from a terminal of ours: do not hand that terminal's
+            // account to every session.
+            for name in super::profile::CONFIG_ENV {
+                cmd.env_remove(name);
+            }
+        }
         cmd
     };
     #[cfg(windows)]

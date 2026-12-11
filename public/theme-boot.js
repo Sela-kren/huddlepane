@@ -4,10 +4,12 @@
 (function () {
   try {
     var theme = localStorage.getItem('agentdeck.theme');
-    if (theme === 'light') {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.classList.add('light');
-      document.documentElement.style.colorScheme = 'light';
+    var root = document.documentElement;
+    if (theme) root.dataset.theme = theme;
+    if (theme === 'light' || theme === 'paper') {
+      root.classList.remove('dark');
+      root.classList.add('light');
+      root.style.colorScheme = 'light';
     }
   } catch (e) {
     // storage unavailable: keep the default dark theme

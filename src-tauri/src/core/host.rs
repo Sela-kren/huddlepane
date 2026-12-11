@@ -279,10 +279,10 @@ const ECHO_WINDOW_MS: i64 = 250;
 /// Output within this window after the session starts, after a client
 /// attaches and after a resize is treated as a repaint, not activity: the
 /// shell banner, ConPTY redrawing the screen and the like.
-const REPAINT_WINDOW_MS: i64 = 1000;
+pub(super) const REPAINT_WINDOW_MS: i64 = 1000;
 
 /// Whether output at `now` counts as activity for the status heuristic.
-fn counts_as_activity(now: i64, last_input_ms: i64, quiet_until_ms: i64) -> bool {
+pub(super) fn counts_as_activity(now: i64, last_input_ms: i64, quiet_until_ms: i64) -> bool {
     now - last_input_ms > ECHO_WINDOW_MS && now >= quiet_until_ms
 }
 

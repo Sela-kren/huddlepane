@@ -10,6 +10,7 @@ import type { Session } from '../ipc/types';
 import { shortcutFor } from '../palette/keys';
 import { useChatsStore } from '../stores/chats';
 import { useLayoutStore } from '../stores/layout';
+import { useMachine } from '../stores/machines';
 import { useProfilesStore } from '../stores/profiles';
 import { useSession } from '../stores/sessions';
 import { useUiStore } from '../stores/ui';
@@ -166,17 +167,18 @@ function SessionTab(props: TabItemProps) {
   const profile = useProfilesStore((s) =>
     session?.profile ? s.profiles.find((p) => p.name === session.profile) : undefined,
   );
+  const machine = useMachine(session?.machine)?.name;
   const name = session?.name ?? 'Unknown session';
   const status = session?.status ?? 'stopped';
   return (
     <TabShell
       {...props}
       name={name}
-      desc={session ? tabDescription(session) : ''}
-      ariaLabel={`${name}, ${STATUS_LABELS[status]}${profile ? `, account ${profile.name}` : ''}`}
+      desc={machine ?? (session ? tabDescription(session) : '')}
+      ariaLabel={`${name}, ${STATUS_LABELS[status]}${profile ? `, account ${profile.name}` : ''}${machine ? `, on ${machine}` : ''}`}
       title={
         session
-          ? `${session.name}\n${session.worktree?.path ?? session.cwd}\n${STATUS_LABELS[status]}`
+          ? `${session.name}\n${machine ? `${machine}: ` : ''}${session.worktree?.path ?? session.cwd}\n${STATUS_LABELS[status]}`
           : name
       }
       closeTitle={`Close (${shortcutFor('tab.close') ?? ''}). The session keeps running.`}
@@ -185,7 +187,7 @@ function SessionTab(props: TabItemProps) {
           {session?.profile ? (
             <AccountBadge profile={profile} name={session.profile} />
           ) : (
-            <Codicon name="terminal" />
+            <Codicon name={session?.machine ? 'remote' : 'terminal'} />
           )}
           <StatusDot status={status} />
         </>

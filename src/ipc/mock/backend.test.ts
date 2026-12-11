@@ -9,7 +9,8 @@ import {
   ptyAttach,
   onSessionStatus,
 } from '../api';
-import type { AppError, Session } from '../types';
+import type { AppError, DetectedAgent, Profile, Session } from '../types';
+import { freeAccountName } from '../../app/importAccounts';
 import { MockBackend } from './backend';
 import { createMockTransport } from './transport';
 
@@ -69,6 +70,21 @@ describe('mock backend', () => {
         )
       ).code,
     ).toBe('profile_exists');
+  });
+
+  it('links a login that is already on the computer', async () => {
+    const b = fresh();
+    const types = async () =>
+      ((await b.handle('agents_detect')) as DetectedAgent[]).map((d) => d.agent.type);
+    expect(await types()).toEqual(['claude', 'codex']);
+    const link = (name: string, type: 'claude' | 'gemini') =>
+      b.handle('profile_link', { name, agent: { type }, color: '#fff' }) as Promise<Profile>;
+    expect((await link('mine', 'claude')).linked).toBe(true);
+    expect(await types()).toEqual(['codex']);
+    expect((await rejects(link('gem', 'gemini'))).code).toBe('profile_not_found');
+    const profiles = (await b.handle('profiles_list')) as Profile[];
+    expect(freeAccountName('claude', profiles)).toBe('claude');
+    expect(freeAccountName('mine', profiles)).toBe('mine-2');
   });
 
   it('reports agent_not_on_path and not_a_git_repo', async () => {

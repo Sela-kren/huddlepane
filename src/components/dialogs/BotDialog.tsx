@@ -55,6 +55,7 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
     const uses = (account: string) => bots.filter((b) => b.profile === account).length;
     return [...accounts].sort((a, b) => uses(a.name) - uses(b.name))[0]?.name ?? '';
   });
+  const [canEdit, setCanEdit] = useState(bot?.canEdit ?? false);
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -74,7 +75,13 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
     setBusy(true);
     setError(null);
     try {
-      const saved = await botSave({ id: bot?.id, name: trimmed, role: role.trim(), profile });
+      const saved = await botSave({
+        id: bot?.id,
+        name: trimmed,
+        role: role.trim(),
+        profile,
+        canEdit,
+      });
       await useChatsStore.getState().refresh();
       if (!returnTo) {
         closeDialog();
@@ -201,6 +208,22 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
           {accountGone
             ? 'Pick another account.'
             : "Every reply uses this account's Claude limit. Several bots can share one account."}
+        </span>
+      </div>
+
+      <div className="field">
+        <label className="check chat-check">
+          <input
+            type="checkbox"
+            checked={canEdit}
+            aria-describedby="bot-edit-hint"
+            onChange={(e) => setCanEdit(e.target.checked)}
+          />
+          <span>Can change files</span>
+        </label>
+        <span className="hint" id="bot-edit-hint">
+          In a chat with a project folder, this bot can create and overwrite files there without
+          asking you.
         </span>
       </div>
     </Modal>

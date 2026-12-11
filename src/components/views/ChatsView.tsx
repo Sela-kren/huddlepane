@@ -20,8 +20,9 @@ import {
   openChatTab,
 } from '../../app/chatCommands';
 import { reportError } from '../../app/commands';
+import { editorsIn } from '../../chat/access';
 import { snippet } from '../../chat/format';
-import { BotBadge, ChatStateDot } from '../../chat/parts';
+import { BotBadge, ChatStateDot, EditMark } from '../../chat/parts';
 import type { Bot, ChatSummary } from '../../ipc/types';
 import { beginSessionDrag } from '../../panes/dnd';
 import { activeSessionOf, chatIdOfTab, chatTabId, findGroup } from '../../panes/tree';
@@ -29,6 +30,7 @@ import { isBotAccount, useChatsStore } from '../../stores/chats';
 import { useLayoutStore } from '../../stores/layout';
 import { useProfilesStore } from '../../stores/profiles';
 import { useUiStore, type MenuEntry } from '../../stores/ui';
+import { badgeText, useUnread } from '../../stores/unread';
 import { CHAT_STATE_LABELS } from '../labels';
 import { Codicon } from '../primitives';
 import { IconButton, ViewTitle } from './common';
@@ -320,6 +322,7 @@ function ItemRow({
   onEdit,
   onDelete,
   selected = false,
+  unread = false,
   ...rest
 }: {
   icon: ReactNode;
@@ -329,6 +332,7 @@ function ItemRow({
   onEdit: () => void;
   onDelete: () => void;
   selected?: boolean;
+  unread?: boolean;
   title: string;
   'aria-label': string;
   onPointerDown?: (e: PointerEvent<HTMLDivElement>) => void;
@@ -336,7 +340,7 @@ function ItemRow({
   return (
     <div
       {...rest}
-      className={`tree-row ${selected ? 'selected' : ''}`}
+      className={`tree-row ${selected ? 'selected' : ''} ${unread ? 'chat-unread' : ''}`}
       role="treeitem"
       aria-level={2}
       aria-selected={selected}
@@ -362,16 +366,34 @@ function ChatRow({
   const last = chat.lastMessage;
   const text = last ? snippet(`${last.kind === 'user' ? 'You' : last.name}: ${last.text}`) : '';
   const state = chat.state === 'idle' ? '' : `, ${CHAT_STATE_LABELS[chat.state]}`;
+  const unread = useUnread(chat);
+  const allBots = useChatsStore((s) => s.bots);
+  const editors = editorsIn(
+    chat.cwd,
+    allBots.filter((b) => chat.botIds.includes(b.id)),
+  );
+  const edits = editors.length
+    ? `${editors.map((b) => b.name).join(', ')} can change files here`
+    : '';
   return (
     <ItemRow
       {...common}
       icon={<Codicon name={chat.kind === 'group' ? 'organization' : 'comment'} />}
       label={chat.name}
       description={text}
-      title={text ? `${chat.name}\n${text}` : chat.name}
-      aria-label={chat.name + state}
+      title={[chat.name, text, edits].filter(Boolean).join('\n')}
+      aria-label={[chat.name + state, unread > 0 && `${unread} unread`, edits]
+        .filter(Boolean)
+        .join(', ')}
       selected={selected}
-      trailing={<ChatStateDot state={chat.state} />}
+      unread={unread > 0}
+      trailing={
+        <>
+          {edits && <EditMark title={edits} />}
+          <ChatStateDot state={chat.state} />
+          {unread > 0 && <span className="count-badge chat-count">{badgeText(unread)}</span>}
+        </>
+      }
       onEdit={() => editChatDialog(chat.id)}
       onDelete={() => confirmDeleteChat(chat.id)}
       onPointerDown={(e) => {
@@ -384,7 +406,8 @@ function ChatRow({
 }
 
 function BotRow({ bot, ...common }: { bot: Bot } & RowProps) {
-  const about = `${bot.name}\nAccount ${bot.profile}`;
+  const edits = bot.canEdit ? '\nCan change files' : '';
+  const about = `${bot.name}\nAccount ${bot.profile}${edits}`;
   return (
     <ItemRow
       {...common}
@@ -392,7 +415,8 @@ function BotRow({ bot, ...common }: { bot: Bot } & RowProps) {
       label={bot.name}
       description={bot.profile}
       title={bot.role ? `${about}\n${bot.role}` : about}
-      aria-label={`${bot.name}, account ${bot.profile}`}
+      aria-label={`${bot.name}, account ${bot.profile}${bot.canEdit ? ', can change files' : ''}`}
+      trailing={bot.canEdit && <EditMark />}
       onEdit={() => editBotDialog(bot)}
       onDelete={() => confirmDeleteBot(bot.id)}
     />

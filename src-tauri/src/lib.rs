@@ -44,6 +44,12 @@ impl EventSink for TauriEvents {
             tracing::warn!("emit {} failed: {err}", events::CHAT_CHANGED);
         }
     }
+
+    fn machines_changed(&self) {
+        if let Err(err) = self.0.emit(events::MACHINES_CHANGED, ()) {
+            tracing::warn!("emit {} failed: {err}", events::MACHINES_CHANGED);
+        }
+    }
 }
 
 fn init_tracing() {
@@ -100,6 +106,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let paths = AppPaths::resolve()?;
             let core = Core::new(
@@ -108,6 +115,7 @@ pub fn run() {
             )?;
             core.start_background();
             tauri::Manager::manage(app, core);
+            commands::notify::init(app.handle());
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -132,6 +140,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::profile::profiles_list,
             commands::profile::profile_add,
+            commands::profile::agents_detect,
+            commands::profile::profile_link,
             commands::profile::profile_rename,
             commands::profile::profile_delete,
             commands::session::sessions_list,
@@ -140,6 +150,12 @@ pub fn run() {
             commands::session::session_restart,
             commands::session::session_rename,
             commands::session::session_remove,
+            commands::remote::machines_list,
+            commands::remote::machine_save,
+            commands::remote::machine_delete,
+            commands::remote::machine_test,
+            commands::remote::machine_reconnect,
+            commands::remote::remote_session_create,
             commands::pty::pty_attach,
             commands::pty::pty_write,
             commands::pty::pty_resize,
@@ -153,6 +169,8 @@ pub fn run() {
             commands::system::open_folder,
             commands::system::open_url,
             commands::system::pick_folder,
+            commands::notify::notify_show,
+            commands::notify::window_focused,
             commands::chat::bots_list,
             commands::chat::bot_save,
             commands::chat::bot_delete,

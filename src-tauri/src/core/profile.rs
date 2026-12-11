@@ -6,9 +6,15 @@
 //! profile. HuddlePane never reads, copies or logs anything inside the config
 //! dir except Claude's `settings.json` (to merge its status hooks).
 //! HuddlePane's own metadata lives outside the dir, in
-//! `~/.agentdeck/profiles.json` (name, agent, color only).
+//! `~/.agentdeck/profiles.json` (name, agent, color, linked).
+//!
+//! A *linked* profile is the login the user already had before installing
+//! HuddlePane, in the agent's own folder (`~/.claude`, `~/.codex`,
+//! `~/.gemini`). HuddlePane starts the agent without pointing it anywhere, so
+//! login, history and settings are simply there. The folder belongs to the
+//! user: it is never copied, moved, deleted or written to.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -67,8 +73,70 @@ pub struct Profile {
     pub agent: AgentKind,
     /// CSS color string, e.g. `#d97757`.
     pub color: String,
-    /// Absolute path of `~/.agentdeck/profiles/<name>/`.
+    /// Absolute path of `~/.agentdeck/profiles/<name>/`, or of the agent's own
+    /// folder when `linked`.
     pub config_dir: String,
+    /// Uses the login the agent already had on this computer.
+    #[serde(default)]
+    pub linked: bool,
+}
+
+impl Profile {
+    /// Env vars an agent of this profile is started with. A linked profile
+    /// sets none: without them the agent uses its own folder.
+    pub fn env(&self) -> Vec<(String, String)> {
+        if self.linked {
+            return Vec::new();
+        }
+        self.agent.config_env(Path::new(&self.config_dir))
+    }
+}
+
+/// Env vars that point an agent at a config dir. HuddlePane started from one of
+/// its own terminals inherits them, and must not pass them on.
+pub const CONFIG_ENV: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
+
+/// An agent login found on this computer that could be linked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedAgent {
+    pub agent: AgentKind,
+    /// The agent's own folder.
+    pub config_dir: String,
+    /// The agent's program is on PATH.
+    pub installed: bool,
+}
+
+/// Where `agent` keeps its login when nobody tells it otherwise. `None` for
+/// agents that have no such folder.
+fn own_dir(home: &Path, agent: &AgentKind) -> Option<PathBuf> {
+    match agent {
+        AgentKind::Claude => Some(home.join(".claude")),
+        AgentKind::Codex => Some(home.join(".codex")),
+        AgentKind::Gemini => Some(home.join(".gemini")),
+        AgentKind::Aider | AgentKind::Custom { .. } => None,
+    }
+}
+
+/// Whether the user seems to have logged in to `agent`. Only checks which
+/// files exist; none is opened.
+fn has_login(home: &Path, agent: &AgentKind) -> bool {
+    let Some(dir) = own_dir(home, agent) else {
+        return false;
+    };
+    if !dir.is_dir() {
+        return false;
+    }
+    match agent {
+        // On macOS the login is in the keychain, so also look for the state
+        // file Claude Code writes next to its folder.
+        AgentKind::Claude => {
+            dir.join(".credentials.json").is_file() || home.join(".claude.json").is_file()
+        }
+        AgentKind::Codex => dir.join("auth.json").is_file(),
+        AgentKind::Gemini => dir.join("oauth_creds.json").is_file(),
+        AgentKind::Aider | AgentKind::Custom { .. } => false,
+    }
 }
 
 /// Validate a profile name: `[a-zA-Z0-9_-]{1,32}`.
@@ -91,6 +159,8 @@ struct ProfileMeta {
     name: String,
     agent: AgentKind,
     color: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    linked: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -106,9 +176,13 @@ struct ProfilesFile {
 ///   the profile, because their env still points at the old dir.
 /// - `delete` moves the dir to `trash/` instead of deleting it, so the
 ///   agent's login and history are never destroyed by a misclick.
+/// - `link` records a linked profile. Renaming or deleting one only changes
+///   `profiles.json`.
 #[derive(Debug)]
 pub struct ProfileStore {
     paths: AppPaths,
+    /// The user's home folder, where agents keep their own folders.
+    home: PathBuf,
     profiles: Mutex<Vec<ProfileMeta>>,
 }
 
@@ -117,8 +191,13 @@ impl ProfileStore {
     /// an error rather than silently treated as empty, so it is never
     /// overwritten by the next save.
     pub fn load(paths: AppPaths) -> AppResult<Self> {
+        Self::load_with_home(paths, super::home_dir())
+    }
+
+    pub fn load_with_home(paths: AppPaths, home: PathBuf) -> AppResult<Self> {
         let file: Option<ProfilesFile> = fsutil::read_json(&paths.profiles_file())?;
         Ok(Self {
+            home,
             profiles: Mutex::new(file.map(|f| f.profiles).unwrap_or_default()),
             paths,
         })
@@ -129,12 +208,16 @@ impl ProfileStore {
             name: meta.name.clone(),
             agent: meta.agent.clone(),
             color: meta.color.clone(),
-            config_dir: self
-                .paths
-                .profile_dir(&meta.name)
-                .to_string_lossy()
-                .into_owned(),
+            config_dir: self.config_dir(meta).to_string_lossy().into_owned(),
+            linked: meta.linked,
         }
+    }
+
+    fn config_dir(&self, meta: &ProfileMeta) -> PathBuf {
+        meta.linked
+            .then(|| own_dir(&self.home, &meta.agent))
+            .flatten()
+            .unwrap_or_else(|| self.paths.profile_dir(&meta.name))
     }
 
     fn save(&self, profiles: &[ProfileMeta]) -> AppResult<()> {
@@ -192,6 +275,57 @@ impl ProfileStore {
             name: name.to_string(),
             agent,
             color: color.to_string(),
+            linked: false,
+        };
+        let mut next = profiles.clone();
+        next.push(meta.clone());
+        self.save(&next)?;
+        *profiles = next;
+        Ok(self.to_profile(&meta))
+    }
+
+    /// Logins found on this computer that are not linked yet.
+    pub fn detect(&self) -> Vec<DetectedAgent> {
+        let profiles = self.lock();
+        [AgentKind::Claude, AgentKind::Codex, AgentKind::Gemini]
+            .into_iter()
+            .filter(|a| !profiles.iter().any(|p| p.linked && p.agent == *a))
+            .filter(|a| has_login(&self.home, a))
+            .filter_map(|agent| {
+                let dir = own_dir(&self.home, &agent)?;
+                Some(DetectedAgent {
+                    agent,
+                    config_dir: dir.to_string_lossy().into_owned(),
+                    installed: false,
+                })
+            })
+            .collect()
+    }
+
+    /// Add a profile that uses the login `agent` already has.
+    pub fn link(&self, name: &str, agent: AgentKind, color: &str) -> AppResult<Profile> {
+        validate_name(name)?;
+        let mut profiles = self.lock();
+        if Self::taken(&profiles, name) {
+            return Err(Self::exists_err(name));
+        }
+        if let Some(p) = profiles.iter().find(|p| p.linked && p.agent == agent) {
+            return Err(AppError::new(
+                ErrorCode::ProfileExists,
+                format!("This login is already in HuddlePane as \"{}\".", p.name),
+            ));
+        }
+        if !has_login(&self.home, &agent) {
+            return Err(AppError::new(
+                ErrorCode::ProfileNotFound,
+                "No login for this agent was found on this computer. Add a new account instead.",
+            ));
+        }
+        let meta = ProfileMeta {
+            name: name.to_string(),
+            agent,
+            color: color.to_string(),
+            linked: true,
         };
         let mut next = profiles.clone();
         next.push(meta.clone());
@@ -219,6 +353,13 @@ impl ProfileStore {
             .collect();
         if Self::taken(&others, new_name) {
             return Err(Self::exists_err(new_name));
+        }
+        if profiles[idx].linked {
+            let mut next = profiles.clone();
+            next[idx].name = new_name.to_string();
+            self.save(&next)?;
+            *profiles = next;
+            return Ok(self.to_profile(&profiles[idx]));
         }
         let from = self.paths.profile_dir(name);
         let to = self.paths.profile_dir(new_name);
@@ -262,7 +403,8 @@ impl ProfileStore {
             .ok_or_else(|| AppError::profile_not_found(name))?;
         let dir = self.paths.profile_dir(name);
         let mut trashed = None;
-        if dir.exists() {
+        // A linked profile has no folder of ours; the agent's own one stays.
+        if !profiles[idx].linked && dir.exists() {
             let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
             let dest = self
                 .paths
@@ -335,9 +477,91 @@ mod tests {
             agent: AgentKind::Claude,
             color: "#fff".into(),
             config_dir: "/d".into(),
+            linked: false,
         };
         let v = serde_json::to_value(&p).unwrap();
         assert!(v.get("configDir").is_some());
+        assert_eq!(v["linked"], false);
+    }
+
+    #[test]
+    fn old_profiles_file_loads_unlinked() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let paths = AppPaths::at(tmp.path());
+        std::fs::write(
+            paths.profiles_file(),
+            br##"{"version":1,"profiles":[{"name":"a","agent":{"type":"claude"},"color":"#fff"}]}"##,
+        )
+        .unwrap();
+        let p = ProfileStore::load(paths).unwrap().get("a").unwrap();
+        assert!(!p.linked);
+        assert_eq!(p.env().len(), 1);
+    }
+
+    #[test]
+    fn finds_only_real_logins() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let home = tmp.path().join("user");
+        let store =
+            ProfileStore::load_with_home(AppPaths::at(tmp.path().join("data")), home.clone())
+                .unwrap();
+        assert!(store.detect().is_empty());
+        // A folder without a login is not an account.
+        for dir in [".claude", ".codex", ".gemini"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        assert!(store.detect().is_empty());
+        assert_eq!(
+            store.link("x", AgentKind::Codex, "#fff").unwrap_err().code,
+            ErrorCode::ProfileNotFound
+        );
+        std::fs::write(home.join(".claude").join(".credentials.json"), b"x").unwrap();
+        std::fs::write(home.join(".codex").join("auth.json"), b"x").unwrap();
+        let found: Vec<AgentKind> = store.detect().into_iter().map(|d| d.agent).collect();
+        assert_eq!(found, [AgentKind::Claude, AgentKind::Codex]);
+    }
+
+    #[test]
+    fn linked_folder_is_never_touched() {
+        let tmp = crate::core::testutil::TempDir::new();
+        let home = tmp.path().join("user");
+        let dir = home.join(".claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".credentials.json"), b"login").unwrap();
+        let paths = AppPaths::at(tmp.path().join("data"));
+        paths.ensure().unwrap();
+        let load = || ProfileStore::load_with_home(paths.clone(), home.clone()).unwrap();
+        let untouched = || {
+            assert_eq!(
+                std::fs::read(dir.join(".credentials.json")).unwrap(),
+                b"login"
+            );
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            let ours = std::fs::read_dir(paths.profiles_dir()).unwrap().count();
+            assert_eq!(ours, 0, "nothing was copied");
+        };
+
+        let store = load();
+        let p = store.link("mine", AgentKind::Claude, "#fff").unwrap();
+        assert!(p.linked);
+        assert_eq!(Path::new(&p.config_dir), dir);
+        assert!(p.env().is_empty());
+        assert!(store.detect().is_empty(), "offered once");
+        let again = store.link("other", AgentKind::Claude, "#fff").unwrap_err();
+        assert_eq!(again.code, ErrorCode::ProfileExists);
+        untouched();
+
+        let store = load();
+        let p = store.rename("mine", "main").unwrap();
+        assert!(p.linked);
+        assert_eq!(Path::new(&p.config_dir), dir);
+        untouched();
+
+        assert_eq!(store.delete("main").unwrap(), None);
+        assert!(load().list().unwrap().is_empty());
+        assert_eq!(store.detect().len(), 1, "can be linked again");
+        untouched();
+        assert!(!paths.trash_dir().exists());
     }
 
     #[test]

@@ -18,7 +18,7 @@ import { onPtyExit, openUrl, ptyAttach, toAppError, type PtyAttachment } from '.
 import type { Settings } from '../ipc/types';
 import { registry as actions } from '../palette/registry';
 import { isMacPlatform } from '../palette/keys';
-import { SEARCH_COLORS, TERMINAL_THEMES } from './theme';
+import { minimumContrast, SEARCH_COLORS, TERMINAL_THEMES } from './theme';
 
 export type TermPhase = 'new' | 'attaching' | 'attached' | 'ended';
 
@@ -61,6 +61,12 @@ export interface TerminalHooks {
 
 const RESIZE_DEBOUNCE_MS = 80;
 
+/**
+ * Undo what a program that was cut off left behind: alternate screen, mouse
+ * reporting, bracketed paste, hidden cursor.
+ */
+const RESET_MODES = '\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h';
+
 class TermEntry {
   readonly term: Terminal;
   readonly fit = new FitAddon();
@@ -96,7 +102,7 @@ class TermEntry {
       cursorStyle: 'block',
       cursorInactiveStyle: 'outline',
       drawBoldTextInBrightColors: true,
-      minimumContrastRatio: 4.5,
+      minimumContrastRatio: minimumContrast(s.theme),
       allowProposedApi: true,
       macOptionIsMeta: false,
       rightClickSelectsWord: false,
@@ -340,10 +346,10 @@ class TermEntry {
     if (this.ui().phase !== 'ended') setUi(this.sessionId, { phase: 'ended', message });
   }
 
-  /** Reattach after the session runs again (restart from elsewhere). */
-  reattach(): void {
+  /** Reattach after the session runs again (restart from elsewhere) or can be reached again. */
+  reattach(reconnected = false): void {
     if (this.ui().phase !== 'ended') return;
-    this.restarted();
+    this.restarted(reconnected);
   }
 
   /**
@@ -351,7 +357,7 @@ class TermEntry {
    * to the old process and may not have reported its end yet) and attach to
    * the new process.
    */
-  restarted(): void {
+  restarted(reconnected = false): void {
     // 'attaching': the session-status event of the restart (which the
     // backend emits before the restart command returns) already started an
     // attachment to the new process.
@@ -361,7 +367,11 @@ class TermEntry {
     const old = this.attachment;
     this.attachment = null;
     old?.detach().catch(() => undefined);
-    this.term.write('\r\n\x1b[2m--- session restarted ---\x1b[0m\r\n');
+    this.term.write(
+      reconnected
+        ? `${RESET_MODES}\r\n\x1b[2m--- reconnected ---\x1b[0m\r\n`
+        : '\r\n\x1b[2m--- session restarted ---\x1b[0m\r\n',
+    );
     void this.attach();
   }
 
@@ -396,6 +406,7 @@ class TermEntry {
     if (o.fontSize !== s.fontSize) o.fontSize = s.fontSize;
     if (o.scrollback !== s.scrollback) o.scrollback = s.scrollback;
     o.theme = TERMINAL_THEMES[s.theme];
+    o.minimumContrastRatio = minimumContrast(s.theme);
     this.scheduleFit();
   }
 
@@ -478,12 +489,17 @@ class TerminalRegistry {
     for (const id of [...this.entries.keys()]) if (!keep.has(id)) this.dispose(id);
   }
 
-  /** React to a session status change (stopped, or running again after a restart). */
-  statusChanged(sessionId: string, stopped: boolean): void {
+  /** React to a session status change (stopped, or running or reachable again). */
+  statusChanged(sessionId: string, stopped: boolean, reconnected = false): void {
     const e = this.entries.get(sessionId);
     if (!e) return;
     if (stopped) e.markEnded('Session ended.');
-    else e.reattach();
+    else e.reattach(reconnected);
+  }
+
+  /** Attach again to a remote session whose connection was lost. */
+  reattach(sessionId: string): void {
+    this.entries.get(sessionId)?.reattach(true);
   }
 
   /** The session was restarted: attach every open terminal to the new process. */

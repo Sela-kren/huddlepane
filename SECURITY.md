@@ -10,7 +10,8 @@ HuddlePane runs coding agents that are logged in to your accounts. It is designe
 
 - HuddlePane **only sets environment variables** that tell an agent where its config directory is (for example `CLAUDE_CONFIG_DIR=~/.agentdeck/profiles/<name>/`). The agent itself performs login and stores its own credentials there.
 - HuddlePane **never reads, copies, uploads or logs** credential files or any other file the agent writes inside a profile directory. Its own metadata lives in a separate file (`agentdeck-profile.toml`).
-- HuddlePane has no telemetry and makes no network requests of its own, except to the local native host described below.
+- A login you already had (for example in `~/.claude`) is used only if you say yes. HuddlePane checks which files exist to find it, but does not open, copy, move or change anything in that folder.
+- HuddlePane has no telemetry and makes no network requests of its own, except to the local native host described below and, if you add a remote machine, through your system's `ssh` program to that machine. It stores no SSH passwords or keys, does not change host key checking, and never sends your accounts or their environment variables to the machine.
 - Status files written by the `agentdeck hook` handler contain only a status, the hook event name and a timestamp, never prompts, transcripts or tokens.
 - Deleting a profile in HuddlePane does not touch credentials unless you explicitly choose to remove the profile directory.
 

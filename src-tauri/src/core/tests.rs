@@ -6,7 +6,7 @@ use crate::core::testutil::TempDir;
 
 /// In-memory backend: records spawns, lets tests flip liveness.
 #[derive(Default)]
-struct FakeBackend {
+pub(super) struct FakeBackend {
     sessions: Mutex<Vec<(BackendSpawn, bool)>>,
     output: Vec<u8>,
     /// Streams stay open until detached (like a live process).
@@ -135,7 +135,7 @@ impl SessionBackend for FakeBackend {
 }
 
 /// Chat bots are covered by `chat_tests.rs`.
-struct NoBots;
+pub(super) struct NoBots;
 
 impl chat::BotRunner for NoBots {
     fn reply(
@@ -201,6 +201,7 @@ fn fixture_opts(output: &[u8], hold_open: bool) -> Fixture {
             } else {
                 "/opt/agentdeck/agentdeck"
             })),
+            home: tmp.path().join("user"),
             bots: Arc::new(NoBots),
         },
         Arc::clone(&events) as Arc<dyn EventSink>,
@@ -442,6 +443,40 @@ fn claude_session_installs_hooks_and_env() {
             .iter()
             .any(|c| c.args.iter().any(|a| a == "--version"))
     );
+}
+
+#[test]
+fn linked_claude_session_leaves_the_users_folder_alone() {
+    let f = fixture();
+    f.runner.add_on_path("claude");
+    let dir = f.tmp.path().join("user").join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".credentials.json"), b"login").unwrap();
+    let found = f.core.agents_detect();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].installed);
+    let p = f
+        .core
+        .profile_link("mine", AgentKind::Claude, "#d97757")
+        .unwrap();
+    assert!(p.linked);
+    f.runner.push_output(0, "2.1.300 (Claude Code)\n", "");
+    let s = f.core.session_create(req(&f, None, Some("mine"))).unwrap();
+    let spawn = &f.backend.spawns()[0];
+    let env: HashMap<_, _> = spawn.env.iter().cloned().collect();
+    assert!(!env.contains_key("CLAUDE_CONFIG_DIR"));
+    assert_eq!(env[ENV_PROFILE], "mine");
+    // Only its login file is in there: no settings.json of ours.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    // The status hooks come from a file of ours.
+    let at = spawn.args.iter().position(|a| a == "--settings").unwrap();
+    let file = std::fs::read(&spawn.args[at + 1]).unwrap();
+    let hooks: serde_json::Value = serde_json::from_slice(&file).unwrap();
+    assert!(hooks["hooks"]["Stop"].is_array());
+
+    f.core.session_stop(&s.id).unwrap();
+    f.core.profile_delete("mine").unwrap();
+    assert!(dir.join(".credentials.json").is_file());
 }
 
 #[test]

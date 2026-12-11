@@ -17,6 +17,15 @@ export function BotBadge({
   return <AccountBadge name={name} color={color} size={size} />;
 }
 
+/** Marks a bot that may change files. */
+export function EditMark({ title = 'Can change files' }: { title?: string }) {
+  return (
+    <span className="chat-edit-mark" role="img" aria-label={title} title={title}>
+      <Codicon name="edit" />
+    </span>
+  );
+}
+
 /** Working or paused; nothing when the chat is idle. */
 export function ChatStateDot({ state }: { state: ChatState }) {
   if (state === 'idle') return null;

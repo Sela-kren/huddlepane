@@ -15,9 +15,11 @@ pub async fn bot_save(
     name: String,
     role: String,
     profile: String,
+    can_edit: bool,
 ) -> Result<Bot, AppError> {
     blocking(&core, move |c| {
-        c.chats().bot_save(id.as_deref(), &name, &role, &profile)
+        c.chats()
+            .bot_save(id.as_deref(), &name, &role, &profile, can_edit)
     })
     .await
 }

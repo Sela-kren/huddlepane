@@ -377,6 +377,24 @@
   flex: none;
   margin-right: 6px;
 }
+.chat-edit-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--waiting);
+}
+.chat-edit-mark .codicon[class*='codicon-'] {
+  font-size: 12px;
+}
+.chat-unread .label {
+  font-weight: 600;
+}
+.count-badge.chat-count {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.field > label.chat-check {
+  font-weight: 400;
+}
 .chat-presets {
   flex-wrap: wrap;
 }

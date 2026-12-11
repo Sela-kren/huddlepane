@@ -9,6 +9,7 @@ import { useSessionsStore } from '../../stores/sessions';
 import { useUiStore, type NewSessionPreset } from '../../stores/ui';
 import { Codicon } from '../primitives';
 import { Modal } from './Modal';
+import { RunOnField } from './RunOnField';
 
 const SHELL = '\0shell';
 
@@ -168,6 +169,8 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
           </div>
         </div>
       )}
+
+      <RunOnField />
 
       <div className="field">
         <label htmlFor="ns-profile">Account</label>

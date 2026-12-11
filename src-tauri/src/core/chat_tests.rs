@@ -104,7 +104,7 @@ impl Fixture {
         let script = Arc::new(Script::default());
         let events = Arc::new(Events::default());
         let svc = Self::load(&paths, &profiles, &events, &script);
-        let bot = |name, role, profile| svc.bot_save(None, name, role, profile).unwrap();
+        let bot = |name, role, profile| svc.bot_save(None, name, role, profile, false).unwrap();
         Self {
             coder: bot("Coder", "Writes code", "work"),
             reviewer: bot("Reviewer", "Finds bugs", "home"),
@@ -138,10 +138,14 @@ impl Fixture {
     }
 
     fn chat(&self, kind: ChatKind, bots: &[&Bot]) -> String {
+        self.chat_in(None, kind, bots)
+    }
+
+    fn chat_in(&self, cwd: Option<&Path>, kind: ChatKind, bots: &[&Bot]) -> String {
         let req = CreateChatRequest {
             kind,
             name: None,
-            cwd: None,
+            cwd: cwd.map(|p| p.to_string_lossy().into_owned()),
             bot_ids: bots.iter().map(|b| b.id.clone()).collect(),
         };
         self.svc.chat_create(req).unwrap().summary.id
@@ -253,7 +257,7 @@ fn long_history_is_cut_from_the_start() {
 fn bot_rules() {
     let f = Fixture::new();
     let code = |name: &str, profile: &str| {
-        let r = f.svc.bot_save(None, name, "", profile);
+        let r = f.svc.bot_save(None, name, "", profile, false);
         r.unwrap_err().code
     };
     assert_eq!(code("coder", "work"), ErrorCode::InvalidName);
@@ -262,9 +266,9 @@ fn bot_rules() {
     assert_eq!(code("ALL", "work"), ErrorCode::InvalidName);
     assert_eq!(code("", "work"), ErrorCode::InvalidName);
     assert_eq!(code("New", "nope"), ErrorCode::ProfileNotFound);
-    let err = f.svc.bot_save(None, "New", "", "cx").unwrap_err();
+    let err = f.svc.bot_save(None, "New", "", "cx", false).unwrap_err();
     assert!(err.message.contains("Only Claude"), "{}", err.message);
-    let missing = f.svc.bot_save(Some("nope"), "New", "", "work");
+    let missing = f.svc.bot_save(Some("nope"), "New", "", "work", false);
     assert_eq!(missing.unwrap_err().code, ErrorCode::BotNotFound);
     assert_eq!(f.reloaded().bots_list(), f.svc.bots_list());
 }
@@ -297,13 +301,13 @@ fn editing_a_bot_restarts_its_conversations() {
     // Saving without a change keeps the conversation.
     let c = &f.coder;
     f.svc
-        .bot_save(Some(&c.id), &c.name, &c.role, &c.profile)
+        .bot_save(Some(&c.id), &c.name, &c.role, &c.profile, false)
         .unwrap();
     f.send(&id, "three");
     assert!(f.script.turns()[2].1.resume);
 
     f.svc
-        .bot_save(Some(&c.id), "Builder", "Builds", "home")
+        .bot_save(Some(&c.id), "Builder", "Builds", "home", false)
         .unwrap();
     f.send(&id, "four");
     let (who, turn) = f.script.turns().pop().unwrap();
@@ -323,6 +327,127 @@ fn account_rename_is_followed() {
     let accounts: Vec<String> = f.svc.bots_list().into_iter().map(|b| b.profile).collect();
     assert_eq!(accounts, ["work", "office", "office"]);
     assert_eq!(f.reloaded().bots_list(), f.svc.bots_list());
+}
+
+// ---- bots that may change files -----------------------------------------------
+
+impl Fixture {
+    /// Let a bot change files, or stop it from doing so.
+    fn set_edit(&self, bot: &Bot, on: bool) {
+        self.svc
+            .bot_save(Some(&bot.id), &bot.name, &bot.role, &bot.profile, on)
+            .unwrap();
+    }
+
+    /// `edit` and the instructions of the last turn.
+    fn last_turn(&self) -> (bool, String) {
+        let turn = self.script.turns().pop().unwrap().1;
+        let system = std::fs::read_to_string(&turn.system_file).unwrap();
+        (turn.edit, system)
+    }
+}
+
+#[test]
+fn bots_saved_before_the_setting_existed_cannot_edit() {
+    let old = r#"{"id":"a","name":"Ann","role":"","profile":"work"}"#;
+    assert!(!serde_json::from_str::<Bot>(old).unwrap().can_edit);
+
+    let f = Fixture::new();
+    f.set_edit(&f.coder, true);
+    let saved: Vec<bool> = f
+        .reloaded()
+        .bots_list()
+        .iter()
+        .map(|b| b.can_edit)
+        .collect();
+    assert_eq!(saved, [true, false, false]);
+}
+
+#[test]
+fn only_allowed_bots_edit_and_only_in_a_folder() {
+    let f = Fixture::new();
+    let project = TempDir::new();
+    let bots = [&f.coder, &f.reviewer];
+    f.set_edit(&f.coder, true);
+
+    let id = f.chat_in(Some(project.path()), ChatKind::Group, &bots);
+    f.send(&id, "@Coder go");
+    let (edit, system) = f.last_turn();
+    assert!(edit);
+    assert!(system.contains("create and change files in the project folder"));
+    assert!(system.contains("You cannot run commands"));
+
+    f.send(&id, "@Reviewer go");
+    let (edit, system) = f.last_turn();
+    assert!(!edit);
+    assert!(system.contains("You cannot change files or run commands"));
+    assert!(system.contains("- Coder: another bot. It can change files. Role: Writes code"));
+
+    // No folder, no edits.
+    let talk = f.chat(ChatKind::Group, &bots);
+    f.send(&talk, "@Coder go");
+    let (edit, system) = f.last_turn();
+    assert!(!edit);
+    assert!(system.contains("no project folder, and you cannot change files"));
+    f.send(&talk, "@Reviewer go");
+    assert!(!f.last_turn().1.contains("It can change files"));
+}
+
+#[test]
+fn turning_editing_off_starts_a_new_conversation() {
+    let f = Fixture::new();
+    let project = TempDir::new();
+    f.set_edit(&f.coder, true);
+    let id = f.chat_in(Some(project.path()), ChatKind::Direct, &[&f.coder]);
+    f.send(&id, "one");
+    f.send(&id, "two");
+    let turns = f.script.turns();
+    assert!(turns[0].1.edit && turns[1].1.edit && turns[1].1.resume);
+    f.set_edit(&f.coder, false);
+    f.send(&id, "three");
+    let turn = f.script.turns().pop().unwrap().1;
+    assert!(!turn.edit && !turn.resume);
+}
+
+#[test]
+fn bots_do_not_edit_home_or_app_data() {
+    let f = Fixture::new();
+    f.set_edit(&f.coder, true);
+    let id = f.chat_in(Some(&f.paths.profiles_dir()), ChatKind::Direct, &[&f.coder]);
+    let d = f.send(&id, "go");
+    let last = d.messages.last().unwrap();
+    assert_eq!(last.kind, MessageKind::Error);
+    assert!(last.text.contains("too wide"), "{}", last.text);
+    assert!(f.script.turns().is_empty());
+    // A read-only bot still may look.
+    f.set_edit(&f.coder, false);
+    f.send(&id, "go");
+    assert!(!f.last_turn().0);
+
+    let (a, b) = (TempDir::new(), TempDir::new());
+    let sub = a.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let wide = |dir: &Path, home: &Path, data: &Path| too_wide_to_edit(dir, home, data);
+    assert!(wide(a.path(), a.path(), b.path()) && wide(a.path(), &sub, b.path()));
+    assert!(wide(a.path(), b.path(), a.path()) && wide(a.path(), b.path(), &sub));
+    assert!(wide(&sub, b.path(), a.path()));
+    assert!(!wide(&sub, a.path(), b.path()));
+    // A whole drive, even one without the home folder on it.
+    let root = a.path().ancestors().last().unwrap();
+    let (home, data) = (Path::new(r"Z:\\h"), Path::new(r"Z:\\d"));
+    assert!(wide(root, home, data));
+}
+
+#[test]
+fn replies_are_counted_without_the_users_messages() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Direct, &[&f.coder]);
+    assert_eq!(f.svc.chat_get(&id).unwrap().summary.reply_count, 0);
+    f.script.push("Coder", &[Step::Say("hi"), Step::Fail("no")]);
+    assert_eq!(f.send(&id, "one").summary.reply_count, 1);
+    // Errors count too.
+    assert_eq!(f.send(&id, "two").summary.reply_count, 2);
+    assert_eq!(f.reloaded().chats_list()[0].reply_count, 2);
 }
 
 // ---- direct chats -------------------------------------------------------------
@@ -492,7 +617,9 @@ fn stopped_bot_speaks_first_on_continue() {
         .svc
         .chat_update(&id, "x", std::slice::from_ref(&f.coder.id));
     assert_eq!(busy.unwrap_err().code, ErrorCode::ChatBusy);
-    let busy = f.svc.bot_save(Some(&f.coder.id), "Other", "", "work");
+    let busy = f
+        .svc
+        .bot_save(Some(&f.coder.id), "Other", "", "work", false);
     assert_eq!(busy.unwrap_err().code, ErrorCode::ChatBusy);
 
     f.svc.chat_stop(&id).unwrap();
@@ -647,6 +774,7 @@ fn json_shape_matches_the_contract() {
         "state",
         "workingBotId",
         "lastMessage",
+        "replyCount",
         "createdAt",
         "messages",
     ] {
@@ -659,6 +787,8 @@ fn json_shape_matches_the_contract() {
         assert!(v["messages"][1].get(key).is_some(), "missing {key}");
     }
     assert_eq!(v["messages"][0]["kind"], "user");
+    let bot = serde_json::to_value(&f.coder).unwrap();
+    assert_eq!(bot["canEdit"], false);
     let events = f.events.0.lock().unwrap();
     assert!(events.contains(&Some(id)) && events.contains(&None));
 }

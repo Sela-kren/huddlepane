@@ -5,9 +5,11 @@
 //! Long-lived interactive processes go through `PtyBackend` instead.
 
 use std::collections::VecDeque;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::error::AppResult;
 
@@ -31,6 +33,20 @@ pub trait CommandRunner: Send + Sync {
     /// Run `program args...` in `cwd` (or the current dir), wait, capture output.
     /// A missing program is an `io` error; a non-zero exit is NOT an error.
     fn run(&self, program: &str, args: &[&str], cwd: Option<&Path>) -> AppResult<CommandOutput>;
+
+    /// Like `run` with a time limit and without the variables in
+    /// `env_remove`, for commands that may hang. `None` = it took too long
+    /// and was stopped.
+    fn run_limited(
+        &self,
+        program: &str,
+        args: &[&str],
+        env_remove: &[&str],
+        limit: Duration,
+    ) -> AppResult<Option<CommandOutput>> {
+        let _ = (env_remove, limit);
+        self.run(program, args, None).map(Some)
+    }
 
     /// Resolve `program` on PATH (honouring PATHEXT on Windows).
     fn which(&self, program: &str) -> Option<PathBuf>;
@@ -61,6 +77,56 @@ impl CommandRunner for SystemRunner {
         })
     }
 
+    fn run_limited(
+        &self,
+        program: &str,
+        args: &[&str],
+        env_remove: &[&str],
+        limit: Duration,
+    ) -> AppResult<Option<CommandOutput>> {
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for name in env_remove {
+            cmd.env_remove(name);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let deadline = Instant::now() + limit;
+        let mut child = cmd.spawn()?;
+        // Read from threads, and never wait for them past the limit:
+        // something the command started may keep the pipes open.
+        let stdout = read_in_background(child.stdout.take());
+        let stderr = read_in_background(child.stderr.take());
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let wait = || {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(500))
+        };
+        Ok(Some(CommandOutput {
+            status: status.code().unwrap_or(-1),
+            stdout: stdout.recv_timeout(wait()).unwrap_or_default(),
+            stderr: stderr.recv_timeout(wait()).unwrap_or_default(),
+        }))
+    }
+
     fn which(&self, program: &str) -> Option<PathBuf> {
         let path = std::env::var_os("PATH")?;
         let exts: Vec<String> = if cfg!(windows) {
@@ -87,6 +153,24 @@ impl CommandRunner for SystemRunner {
         }
         None
     }
+}
+
+/// Most output kept from a [`CommandRunner::run_limited`] command.
+const MAX_OUTPUT: u64 = 1024 * 1024;
+
+fn read_in_background(
+    pipe: Option<impl Read + Send + 'static>,
+) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Some(mut pipe) = pipe else { return };
+        let mut buf = Vec::new();
+        let _ = pipe.by_ref().take(MAX_OUTPUT).read_to_end(&mut buf);
+        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+        // Keep the pipe moving, so the command does not block on it.
+        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+    });
+    rx
 }
 
 /// One recorded invocation of [`MockRunner::run`].
@@ -178,5 +262,26 @@ mod tests {
         assert!(m.which("tmux").is_none());
         m.add_on_path("tmux");
         assert!(m.which("tmux").is_some());
+    }
+
+    #[test]
+    fn limited_run_captures_and_gives_up() {
+        let (prog, flag, quick, slow) = if cfg!(windows) {
+            ("cmd", "/c", "echo hi", "ping -n 30 127.0.0.1")
+        } else {
+            ("sh", "-c", "echo hi", "sleep 30")
+        };
+        let out = SystemRunner
+            .run_limited(prog, &[flag, quick], &["NOPE"], Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        assert!(out.success());
+        assert_eq!(out.stdout.trim(), "hi");
+        let start = Instant::now();
+        let out = SystemRunner
+            .run_limited(prog, &[flag, slow], &[], Duration::from_millis(300))
+            .unwrap();
+        assert_eq!(out, None);
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 }

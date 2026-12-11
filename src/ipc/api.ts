@@ -21,12 +21,18 @@ import {
   type ChatDetail,
   type ChatSummary,
   type CreateChatArgs,
+  type CreateRemoteSessionArgs,
   type CreateSessionArgs,
+  type DetectedAgent,
   type EnvInfo,
   type GitInfo,
+  type Machine,
+  type MachineCheck,
+  type NotificationClickEvent,
   type Profile,
   type PtyExitEvent,
   type SaveBotArgs,
+  type SaveMachineArgs,
   type Session,
   type SessionStatusEvent,
   type Settings,
@@ -109,6 +115,9 @@ const KNOWN_CODES = new Set<string>([
   'bot_not_found',
   'chat_busy',
   'bot_in_use',
+  'machine_not_found',
+  'machine_unreachable',
+  'machine_in_use',
   'io',
   'internal',
 ]);
@@ -128,6 +137,12 @@ export const profilesList = () => call<Profile[]>('profiles_list');
 
 export const profileAdd = (name: string, agent: AgentKind, color: string) =>
   call<Profile>('profile_add', { name, agent, color });
+
+export const agentsDetect = () => call<DetectedAgent[]>('agents_detect');
+
+/** Add an account that uses a login already on this computer. */
+export const profileLink = (name: string, agent: AgentKind, color: string) =>
+  call<Profile>('profile_link', { name, agent, color });
 
 export const profileRename = (name: string, newName: string) =>
   call<Profile>('profile_rename', { name, newName });
@@ -156,6 +171,36 @@ export const sessionRename = (id: string, name: string) =>
   call<Session>('session_rename', { id, name });
 
 export const sessionRemove = (id: string) => callVoid('session_remove', { id });
+
+// ---- remote machines -------------------------------------------------------
+
+export const machinesList = () => call<Machine[]>('machines_list');
+
+/** Add a machine, or change the one with `id`. */
+export const machineSave = (args: SaveMachineArgs) =>
+  call<Omit<Machine, 'link' | 'message'>>('machine_save', {
+    id: args.id ?? null,
+    name: args.name,
+    destination: args.destination,
+    port: args.port ?? null,
+  });
+
+export const machineDelete = (id: string) => callVoid('machine_delete', { id });
+
+/** Try to connect. An unreachable machine is a result, not a rejection. */
+export const machineTest = (destination: string, port?: number) =>
+  call<MachineCheck>('machine_test', { destination, port: port ?? null });
+
+/** Try to reach a machine again now. */
+export const machineReconnect = (id: string) => callVoid('machine_reconnect', { id });
+
+export const remoteSessionCreate = (args: CreateRemoteSessionArgs) =>
+  call<Session>('remote_session_create', {
+    machine: args.machine,
+    name: args.name ?? null,
+    cwd: args.cwd,
+    command: args.command ?? null,
+  });
 
 // ---- pty -------------------------------------------------------------------
 
@@ -206,6 +251,7 @@ export const botSave = (args: SaveBotArgs) =>
     name: args.name,
     role: args.role,
     profile: args.profile,
+    canEdit: args.canEdit,
   });
 
 export const botDelete = (id: string) => callVoid('bot_delete', { id });
@@ -261,6 +307,16 @@ export const openUrl = (url: string) => callVoid('open_url', { url });
 /** Native folder picker; `null` when cancelled. */
 export const pickFolder = () => call<string | null>('pick_folder');
 
+/** Show a desktop notification; a click reports `target` (a tab id). */
+export const notifyShow = (title: string, body: string, target?: string) =>
+  callVoid('notify_show', { title, body, target: target ?? null });
+
+/**
+ * Whether the app window is in front. `document.hasFocus()` does not know: it
+ * stays true in a minimized WebView2 window.
+ */
+export const windowFocused = () => call<boolean>('window_focused');
+
 // ---- events ----------------------------------------------------------------
 
 async function on<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
@@ -276,6 +332,12 @@ export const onSessionsChanged = (cb: () => void): Promise<UnlistenFn> =>
 
 export const onChatChanged = (cb: (e: ChatChangedEvent) => void): Promise<UnlistenFn> =>
   on<ChatChangedEvent>(EVENTS.chatChanged, cb);
+
+export const onNotificationClick = (cb: (e: NotificationClickEvent) => void): Promise<UnlistenFn> =>
+  on<NotificationClickEvent>(EVENTS.notificationClick, cb);
+
+export const onMachinesChanged = (cb: () => void): Promise<UnlistenFn> =>
+  on<null>(EVENTS.machinesChanged, () => cb());
 
 export const onPtyExit = (cb: (e: PtyExitEvent) => void): Promise<UnlistenFn> =>
   on<PtyExitEvent>(EVENTS.ptyExit, cb);

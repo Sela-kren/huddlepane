@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
 import { openChatTab } from '../../app/chatCommands';
-import { BotBadge } from '../../chat/parts';
+import { folderAccess } from '../../chat/access';
+import { BotBadge, EditMark } from '../../chat/parts';
 import { chatCreate, chatUpdate, pickFolder, toAppError } from '../../ipc/api';
 import type { AppError, ChatKind, ChatSummary } from '../../ipc/types';
 import { useChatsStore } from '../../stores/chats';
@@ -33,6 +34,8 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
   const generatedName = botIds
     .flatMap((id) => bots.find((b) => b.id === id)?.name ?? [])
     .join(kind === 'direct' ? ' & ' : ', ');
+
+  const access = folderAccess(bots.filter((b) => botIds.includes(b.id)));
 
   const toggle = (id: string) => {
     setError(null);
@@ -141,6 +144,7 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
                   />
                   <BotBadge botId={b.id} name={b.name} />
                   <span className="chat-pick-name">{b.name}</span>
+                  {b.canEdit && <EditMark />}
                   <span className="hint">{b.role || b.profile}</span>
                 </label>
                 {main && <span className="count-badge">Main bot</span>}
@@ -202,6 +206,7 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
         <div className="field">
           <span className="field-label">Project folder</span>
           <span className="hint">{chat.cwd ?? 'None. The bots just talk.'}</span>
+          {chat.cwd && <span className="hint">{access}</span>}
         </div>
       ) : (
         <div className="field">
@@ -225,7 +230,7 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
               Browse...
             </button>
           </div>
-          <span className="hint">Bots can read the files here. They cannot change them.</span>
+          <span className="hint">{access}</span>
         </div>
       )}
     </Modal>

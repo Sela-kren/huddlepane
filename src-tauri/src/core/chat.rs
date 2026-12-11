@@ -15,7 +15,7 @@
 //!
 //! Files: `~/.agentdeck/chats/bots.json` and `~/.agentdeck/chats/<id>.json`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -54,6 +54,9 @@ pub struct Bot {
     pub role: String,
     /// The account it runs with.
     pub profile: String,
+    /// May change files, in chats that have a project folder.
+    #[serde(default)]
+    pub can_edit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +137,7 @@ struct ChatFile {
     id: String,
     kind: ChatKind,
     name: String,
-    /// Folder the bots may read. `None` = just talk.
+    /// Folder the bots may read, and change if allowed to. `None` = just talk.
     cwd: Option<String>,
     members: Vec<Member>,
     messages: Vec<ChatMessage>,
@@ -146,6 +149,11 @@ struct ChatFile {
 impl ChatFile {
     fn has_bot(&self, bot_id: &str) -> bool {
         self.members.iter().any(|m| m.bot_id == bot_id)
+    }
+
+    /// `bot` may change files in this chat.
+    fn may_edit(&self, bot: &Bot) -> bool {
+        bot.can_edit && self.cwd.is_some()
     }
 }
 
@@ -163,6 +171,9 @@ pub struct ChatSummary {
     /// The bot writing right now.
     pub working_bot_id: Option<String>,
     pub last_message: Option<ChatMessage>,
+    /// Messages that are not from the user. Only grows, so the frontend can
+    /// tell how many are new.
+    pub reply_count: usize,
     pub created_at: String,
 }
 
@@ -194,6 +205,8 @@ pub struct BotTurn {
     /// The agent conversation to create, or to resume.
     pub session_id: String,
     pub resume: bool,
+    /// The bot may change the files in `cwd`.
+    pub edit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,8 +220,9 @@ pub enum TurnError {
 }
 
 /// Runs one headless agent turn. Blocking; must return soon after `cancel`
-/// becomes true. Bots are read-only: an implementation must not give the
-/// agent tools that change files or run commands.
+/// becomes true. An implementation must never give the agent tools that run
+/// commands, and tools that change files only when `edit` is set, limited to
+/// `cwd`.
 pub trait BotRunner: Send + Sync {
     fn reply(&self, turn: &BotTurn, cancel: &AtomicBool) -> Result<String, TurnError>;
 }
@@ -323,10 +337,15 @@ fn system_prompt(bot: &Bot, chat: &ChatFile, others: &[&Bot]) -> String {
     for o in others {
         let first_line = o.role.lines().next().unwrap_or("");
         let role: String = first_line.chars().take(200).collect();
-        if role.is_empty() {
-            s.push_str(&format!("- {}: another bot.\n", o.name));
+        let edits = if chat.may_edit(o) {
+            " It can change files."
         } else {
-            s.push_str(&format!("- {}: another bot. Role: {role}\n", o.name));
+            ""
+        };
+        if role.is_empty() {
+            s.push_str(&format!("- {}: another bot.{edits}\n", o.name));
+        } else {
+            s.push_str(&format!("- {}: another bot.{edits} Role: {role}\n", o.name));
         }
     }
     s.push_str(
@@ -351,7 +370,13 @@ fn system_prompt(bot: &Bot, chat: &ChatFile, others: &[&Bot]) -> String {
         )),
         (ChatKind::Direct, None) => {}
     }
-    s.push_str(if chat.cwd.is_some() {
+    s.push_str(if chat.may_edit(bot) {
+        "- You can read, search, create and change files in the project folder you run in, and \
+         nowhere else. Changes are saved at once and the User is not asked first, so change only \
+         what the request needs and say in your message which files you changed. Git, agent and \
+         editor settings are locked: when an edit is refused, say so and do not try another way. \
+         You cannot run commands; never claim you ran or tested something.\n"
+    } else if chat.cwd.is_some() {
         "- You can read and search the files of the project folder you run in. You cannot change \
          files or run commands. When something should change, say what and show the change in \
          your message; never claim you did it.\n"
@@ -369,6 +394,17 @@ fn strip_end(text: &str) -> (String, bool) {
         Some(rest) => (rest.trim_end().to_string(), true),
         None => (t.to_string(), false),
     }
+}
+
+/// A folder where editing bots would reach far more than a project: a whole
+/// drive, the home folder (or one above it), or HuddlePane's own data.
+fn too_wide_to_edit(dir: &Path, home: &Path, data: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (dir, home, data) = (real(dir), real(home), real(data));
+    dir.parent().is_none()
+        || home.starts_with(&dir)
+        || data.starts_with(&dir)
+        || dir.starts_with(&data)
 }
 
 fn invalid(message: impl Into<String>) -> AppError {
@@ -501,6 +537,11 @@ impl ChatRec {
             state: self.state(),
             working_bot_id: self.speaker.clone(),
             last_message: f.messages.last().cloned(),
+            reply_count: f
+                .messages
+                .iter()
+                .filter(|m| m.kind != MessageKind::User)
+                .count(),
             created_at: f.created_at.clone(),
         }
     }
@@ -652,6 +693,7 @@ impl ChatService {
         name: &str,
         role: &str,
         profile: &str,
+        can_edit: bool,
     ) -> AppResult<Bot> {
         let name = validate_bot_name(name)?;
         let role = role.trim();
@@ -682,6 +724,7 @@ impl ChatService {
             name,
             role: role.to_string(),
             profile: account.name,
+            can_edit,
         };
         let mut bots = st.bots.clone();
         if id.is_none() {
@@ -1067,6 +1110,16 @@ impl ChatService {
                 cwd.display()
             )));
         }
+        let edit = file.may_edit(bot);
+        if edit && too_wide_to_edit(&cwd, &super::home_dir(), &self.inner.paths.root) {
+            return Err(TurnError::Failed(format!(
+                "{} may change files, but {} is too wide for that: it is a whole drive, your home \
+                 folder or holds HuddlePane's own data. Use a chat with a project folder, or turn off \
+                 \"Can change files\" for this bot.",
+                bot.name,
+                cwd.display()
+            )));
+        }
         let others: Vec<&Bot> = file
             .members
             .iter()
@@ -1083,6 +1136,7 @@ impl ChatService {
             prompt: turn_prompt(&file.messages, member, &bot.name),
             resume: member.session_id.is_some(),
             session_id: member.session_id.clone().unwrap_or_else(new_id),
+            edit,
         })
     }
 

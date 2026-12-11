@@ -2,11 +2,15 @@ import { useState } from 'react';
 
 import { reportError } from '../../app/commands';
 import { useUiStore, type DialogState } from '../../stores/ui';
+import { SearchTerminals } from '../../terminal/SearchTerminals';
 import { AccountAddedDialog, AddAccountDialog } from './AccountDialogs';
 import { BotDialog } from './BotDialog';
 import { ChatDialog } from './ChatDialog';
+import { ImportAccountsDialog } from './ImportAccountsDialog';
+import { MachineDialog } from './MachineDialog';
 import { Modal } from './Modal';
 import { NewSessionDialog } from './NewSessionDialog';
+import { RemoteSessionDialog } from './RemoteSessionDialog';
 
 function ConfirmDialog({ d }: { d: Extract<DialogState, { kind: 'confirm' }> }) {
   const close = useUiStore((s) => s.closeDialog);
@@ -53,15 +57,25 @@ export function DialogHost() {
   if (!dialog) return null;
   switch (dialog.kind) {
     case 'newSession':
-      return <NewSessionDialog preset={dialog.preset} />;
+      return dialog.preset?.machine ? (
+        <RemoteSessionDialog machineId={dialog.preset.machine} />
+      ) : (
+        <NewSessionDialog preset={dialog.preset} />
+      );
+    case 'machine':
+      return <MachineDialog machine={dialog.machine} newSession={dialog.newSession} />;
     case 'addAccount':
       return <AddAccountDialog />;
+    case 'importAccounts':
+      return <ImportAccountsDialog found={dialog.found} />;
     case 'accountAdded':
       return <AccountAddedDialog profile={dialog.profile} />;
     case 'bot':
       return <BotDialog bot={dialog.bot} returnTo={dialog.returnTo} />;
     case 'chat':
       return <ChatDialog chat={dialog.chat} draft={dialog.draft} />;
+    case 'searchTerminals':
+      return <SearchTerminals />;
     case 'confirm':
       return <ConfirmDialog d={dialog} />;
   }

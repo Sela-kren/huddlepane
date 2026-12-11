@@ -8,6 +8,7 @@
 //!   config.toml            Settings (this module)
 //!   layout.json            Opaque layout blob saved by the frontend
 //!   sessions.json          Session metadata (id, name, profile, cwd, ...)
+//!   machines.json          Remote machines (name, SSH address, port)
 //!   profiles.json          Profile metadata (name, agent, color)
 //!   host.json              Native host discovery: { port, token, pid }
 //!   host.lock              Held by the running native host (single instance)
@@ -69,6 +70,9 @@ impl AppPaths {
     pub fn sessions_file(&self) -> PathBuf {
         self.root.join("sessions.json")
     }
+    pub fn machines_file(&self) -> PathBuf {
+        self.root.join("machines.json")
+    }
     pub fn host_file(&self) -> PathBuf {
         self.root.join("host.json")
     }
@@ -86,6 +90,10 @@ impl AppPaths {
     }
     pub fn profile_dir(&self, name: &str) -> PathBuf {
         self.profiles_dir().join(name)
+    }
+    /// Claude settings with only the status hooks, for linked profiles.
+    pub fn claude_hooks_file(&self) -> PathBuf {
+        self.root.join("claude-hooks.json")
     }
     pub fn status_dir(&self) -> PathBuf {
         self.root.join("status")
@@ -131,13 +139,17 @@ impl AppPaths {
     }
 }
 
-/// UI theme.
+/// UI theme. The ids must match `THEMES` in `src/themes/themes.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Theme {
     #[default]
     Dark,
     Light,
+    Midnight,
+    Ember,
+    Paper,
+    HighContrast,
 }
 
 /// Which persistence backend the user wants. `Auto` picks tmux when it is on
@@ -166,6 +178,10 @@ pub struct Settings {
     pub font_family: String,
     /// Terminal scrollback lines kept by xterm.js in the frontend.
     pub scrollback: u32,
+    /// Desktop notification when a session starts waiting for the user.
+    pub notify_input: bool,
+    /// Desktop notification when a session finishes work.
+    pub notify_finished: bool,
 }
 
 impl Default for Settings {
@@ -176,6 +192,8 @@ impl Default for Settings {
             font_size: 14,
             font_family: DEFAULT_FONT_FAMILY.to_string(),
             scrollback: 10_000,
+            notify_input: true,
+            notify_finished: false,
         }
     }
 }
@@ -214,6 +232,8 @@ mod tests {
                 .starts_with("\"Cascadia Mono\"")
         );
         assert!(json["scrollback"].is_number());
+        assert_eq!(json["notifyInput"], true);
+        assert_eq!(json["notifyFinished"], false);
     }
 
     #[test]
@@ -243,6 +263,24 @@ mod tests {
         let partial = Settings::load(&file).unwrap();
         assert_eq!(partial.font_size, 20);
         assert_eq!(partial.scrollback, Settings::default().scrollback);
+        assert!(partial.notify_input);
+        assert!(!partial.notify_finished);
+    }
+
+    #[test]
+    fn theme_ids() {
+        for (theme, id) in [
+            (Theme::Dark, "dark"),
+            (Theme::Light, "light"),
+            (Theme::Midnight, "midnight"),
+            (Theme::Ember, "ember"),
+            (Theme::Paper, "paper"),
+            (Theme::HighContrast, "high-contrast"),
+        ] {
+            assert_eq!(serde_json::to_value(theme).unwrap(), id);
+            let s: Settings = toml::from_str(&format!("theme = \"{id}\"\n")).unwrap();
+            assert_eq!(s.theme, theme);
+        }
     }
 
     #[test]

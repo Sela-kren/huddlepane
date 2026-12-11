@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
 import './chat/chat.css';
+import './search.css';
+import './themes/themes.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root element missing from index.html');

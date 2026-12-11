@@ -1,0 +1,294 @@
+/* The themes other than Dark Modern and Light Modern, which are in index.css.
+   Loaded after index.css and chat.css. `themes.test.ts` checks that each theme
+   sets every token and that its text is readable (WCAG AA). */
+
+/* ---- Midnight: deep blue ---------------------------------------------------- */
+:root[data-theme='midnight'] {
+  --bg: #0f1724;
+  --bar: #0b111c;
+  --border: #1f2b3f;
+  --fg: #c9d4e5;
+  --fg-strong: #ffffff;
+  --dim: #93a3bb;
+  --icon: #c9d4e5;
+  --activity-fg: #dfe7f3;
+  --activity-inactive: #7d8da8;
+  --hover: #172234;
+  --active-sel: #1b3f78;
+  --active-sel-fg: #ffffff;
+  --inactive-sel: #22304a;
+  --accent: #2f6bd0;
+  --accent-hover: #2860be;
+  --accent-fg: #ffffff;
+  --focus: #5b9bff;
+  --link: #79b1ff;
+  --badge-bg: #33496b;
+  --badge-fg: #f1f5fb;
+  --input-bg: #18233a;
+  --input-border: #2e3f5c;
+  --input-placeholder: #93a3bb;
+  --widget-bg: #131d2e;
+  --widget-border: #2a3950;
+  --widget-shadow: rgba(0, 0, 0, 0.5);
+  --menu-bg: #131d2e;
+  --menu-border: #33435e;
+  --menu-sel: #2f6bd0;
+  --menu-sel-fg: #ffffff;
+  --menu-separator: #2a3950;
+  --toolbar-hover: rgba(125, 155, 205, 0.2);
+  --toolbar-active: rgba(125, 155, 205, 0.28);
+  --status-hover: rgba(255, 255, 255, 0.1);
+  --scroll: rgba(125, 150, 190, 0.35);
+  --scroll-hover: rgba(125, 150, 190, 0.55);
+  --scroll-active: rgba(160, 185, 220, 0.6);
+  --drop: rgba(91, 155, 255, 0.22);
+  --highlight: #6cb3ff;
+  --kbd-bg: rgba(125, 155, 205, 0.16);
+  --kbd-border: rgba(51, 67, 94, 0.8);
+  --kbd-bottom: rgba(64, 84, 118, 0.8);
+  --kbd-fg: #c9d4e5;
+  --btn2-bg: #24334d;
+  --btn2-hover: #2e4061;
+  --btn2-fg: #dfe7f3;
+  --tab-inactive-fg: #93a3bb;
+  --tab-unfocused-active-fg: #c9d4e5;
+  --tab-hover-bg: #0f1724;
+  --error: #ff8080;
+  --error-bg: #47202b;
+  --error-border: #c2404f;
+  --warning: #e8b04a;
+  --info: #5aa9ff;
+  --working: #5fd38d;
+  --idle: #7b8aa3;
+  --waiting: #e8b04a;
+  --stopped: #ff6b6b;
+  --letterpress: rgba(150, 185, 255, 0.06);
+  --shadow-small: 0 0 8px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* ---- Ember: warm dark -------------------------------------------------------- */
+:root[data-theme='ember'] {
+  --bg: #211a17;
+  --bar: #1a1412;
+  --border: #362c27;
+  --fg: #dccfc4;
+  --fg-strong: #fff6ec;
+  --dim: #b0a194;
+  --icon: #dccfc4;
+  --activity-fg: #f0e4d9;
+  --activity-inactive: #94857a;
+  --hover: #2c2420;
+  --active-sel: #6b3117;
+  --active-sel-fg: #ffffff;
+  --inactive-sel: #3a302a;
+  --accent: #b4532a;
+  --accent-hover: #a04823;
+  --accent-fg: #ffffff;
+  --focus: #e08a55;
+  --link: #f2a679;
+  --badge-bg: #5c4a3f;
+  --badge-fg: #fff6ec;
+  --input-bg: #2f2622;
+  --input-border: #463932;
+  --input-placeholder: #b0a194;
+  --widget-bg: #261e1a;
+  --widget-border: #40342d;
+  --widget-shadow: rgba(0, 0, 0, 0.45);
+  --menu-bg: #261e1a;
+  --menu-border: #4d3f37;
+  --menu-sel: #b4532a;
+  --menu-sel-fg: #ffffff;
+  --menu-separator: #40342d;
+  --toolbar-hover: rgba(200, 160, 130, 0.18);
+  --toolbar-active: rgba(200, 160, 130, 0.26);
+  --status-hover: rgba(255, 240, 225, 0.1);
+  --scroll: rgba(170, 145, 125, 0.35);
+  --scroll-hover: rgba(170, 145, 125, 0.55);
+  --scroll-active: rgba(205, 180, 160, 0.55);
+  --drop: rgba(224, 138, 85, 0.22);
+  --highlight: #f0a36b;
+  --kbd-bg: rgba(200, 160, 130, 0.15);
+  --kbd-border: rgba(77, 63, 55, 0.8);
+  --kbd-bottom: rgba(100, 82, 72, 0.8);
+  --kbd-fg: #dccfc4;
+  --btn2-bg: #3d322c;
+  --btn2-hover: #4a3d36;
+  --btn2-fg: #f0e4d9;
+  --tab-inactive-fg: #b0a194;
+  --tab-unfocused-active-fg: #dccfc4;
+  --tab-hover-bg: #211a17;
+  --error: #ff8a73;
+  --error-bg: #51221b;
+  --error-border: #c94a35;
+  --warning: #e9b44c;
+  --info: #7fb2dd;
+  --working: #a3c46c;
+  --idle: #93857a;
+  --waiting: #e9b44c;
+  --stopped: #f2745c;
+  --letterpress: rgba(255, 220, 190, 0.05);
+  --shadow-small: 0 0 8px 2px rgba(0, 0, 0, 0.4);
+}
+
+/* ---- Paper: warm light -------------------------------------------------------- */
+:root[data-theme='paper'] {
+  --bg: #faf6ee;
+  --bar: #f1ebdf;
+  --border: #ddd3c0;
+  --fg: #43392c;
+  --fg-strong: #2b241a;
+  --dim: #675c4c;
+  --icon: #43392c;
+  --activity-fg: #2b241a;
+  --activity-inactive: #786c5a;
+  --hover: #e9e1d1;
+  --active-sel: #dccfb6;
+  --active-sel-fg: #221c13;
+  --inactive-sel: #e4dac7;
+  --accent: #1f6f6b;
+  --accent-hover: #195d59;
+  --accent-fg: #ffffff;
+  --focus: #1f6f6b;
+  --link: #155e5a;
+  --badge-bg: #d6c9b0;
+  --badge-fg: #3a3124;
+  --input-bg: #fffdf8;
+  --input-border: #cbbfa8;
+  --input-placeholder: #746855;
+  --widget-bg: #f6f0e5;
+  --widget-border: #d8cdb9;
+  --widget-shadow: rgba(80, 60, 30, 0.2);
+  --menu-bg: #fffdf8;
+  --menu-border: #cbbfa8;
+  --menu-sel: #1f6f6b;
+  --menu-sel-fg: #ffffff;
+  --menu-separator: #ddd3c0;
+  --toolbar-hover: rgba(150, 125, 85, 0.22);
+  --toolbar-active: rgba(150, 125, 85, 0.32);
+  --status-hover: rgba(60, 45, 20, 0.08);
+  --scroll: rgba(120, 100, 70, 0.4);
+  --scroll-hover: rgba(120, 100, 70, 0.65);
+  --scroll-active: rgba(80, 65, 40, 0.7);
+  --drop: rgba(31, 111, 107, 0.18);
+  --highlight: #155e5a;
+  --kbd-bg: rgba(150, 125, 85, 0.16);
+  --kbd-border: rgba(180, 160, 125, 0.5);
+  --kbd-bottom: rgba(160, 140, 105, 0.5);
+  --kbd-fg: #43392c;
+  --btn2-bg: #e2d7c3;
+  --btn2-hover: #d6c9b0;
+  --btn2-fg: #3a3124;
+  --tab-inactive-fg: #675c4c;
+  --tab-unfocused-active-fg: #43392c;
+  --tab-hover-bg: #faf6ee;
+  --error: #b3261e;
+  --error-bg: #f6dcd5;
+  --error-border: #b3261e;
+  --warning: #754d00;
+  --info: #1f5a99;
+  --working: #4a7c28;
+  --idle: #857a69;
+  --waiting: #754d00;
+  --waiting-fg: #ffffff;
+  --stopped: #b3261e;
+  --letterpress: rgba(90, 65, 25, 0.07);
+  --shadow-small: 0 0 8px 2px rgba(80, 60, 30, 0.16);
+}
+
+/* ---- High Contrast: black, white and outlines ---------------------------------- */
+:root[data-theme='high-contrast'] {
+  --bg: #000000;
+  --bar: #000000;
+  --border: #6fc3df;
+  --fg: #ffffff;
+  --fg-strong: #ffffff;
+  --dim: #d4d4d4;
+  --icon: #ffffff;
+  --activity-fg: #ffffff;
+  --activity-inactive: #c0c0c0;
+  --hover: #1f1f1f;
+  --active-sel: #0b3b66;
+  --active-sel-fg: #ffffff;
+  --inactive-sel: #2a2a2a;
+  --accent: #6fc3df;
+  --accent-hover: #9be0f5;
+  --accent-fg: #000000;
+  --focus: #ffb52e;
+  --link: #79c8ff;
+  --badge-bg: #ffffff;
+  --badge-fg: #000000;
+  --input-bg: #000000;
+  --input-border: #6fc3df;
+  --input-placeholder: #d4d4d4;
+  --widget-bg: #000000;
+  --widget-border: #6fc3df;
+  --widget-shadow: rgba(0, 0, 0, 0.8);
+  --menu-bg: #000000;
+  --menu-border: #6fc3df;
+  --menu-sel: #ffb52e;
+  --menu-sel-fg: #000000;
+  --menu-separator: #6fc3df;
+  --toolbar-hover: rgba(255, 255, 255, 0.25);
+  --toolbar-active: rgba(255, 255, 255, 0.35);
+  --status-hover: rgba(255, 255, 255, 0.25);
+  --scroll: rgba(255, 255, 255, 0.55);
+  --scroll-hover: rgba(255, 255, 255, 0.75);
+  --scroll-active: rgba(255, 255, 255, 0.9);
+  --drop: rgba(255, 181, 46, 0.35);
+  --highlight: #ffd500;
+  --kbd-bg: #000000;
+  --kbd-border: #6fc3df;
+  --kbd-bottom: #6fc3df;
+  --kbd-fg: #ffffff;
+  --btn2-bg: #000000;
+  --btn2-hover: #2a2a2a;
+  --btn2-fg: #ffffff;
+  --tab-inactive-fg: #ffffff;
+  --tab-unfocused-active-fg: #ffffff;
+  --tab-hover-bg: #1f1f1f;
+  --error: #ff8f8f;
+  --error-bg: #330000;
+  --error-border: #ff8f8f;
+  --warning: #ffd500;
+  --info: #79c8ff;
+  --working: #4dff88;
+  --idle: #c0c0c0;
+  --waiting: #ffd500;
+  --stopped: #ff8f8f;
+  --letterpress: rgba(255, 255, 255, 0.18);
+  --shadow-small: none;
+}
+/* Show selection and focus with outlines, not only with color. */
+:root[data-theme='high-contrast'] :focus-visible {
+  outline-width: 2px;
+}
+:root[data-theme='high-contrast'] .tree-row:hover,
+:root[data-theme='high-contrast'] .qi-row:hover {
+  outline: 1px dashed var(--focus);
+  outline-offset: -1px;
+}
+:root[data-theme='high-contrast'] .tree-row.selected,
+:root[data-theme='high-contrast'] .qi-row.active {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+:root[data-theme='high-contrast'] .group.focused .tab.active::before {
+  height: 2px;
+  background: var(--focus);
+}
+:root[data-theme='high-contrast'] .btn.secondary {
+  border-color: var(--border);
+}
+:root[data-theme='high-contrast'] .chat-bubble {
+  outline: 1px solid var(--border);
+}
+
+/* The dim text of a selected row, on the selection color. */
+.tree:focus-within .tree-row.selected .description {
+  color: inherit;
+}
+
+/* Buttons that keep their own red in every theme need white text on it. */
+.btn.danger {
+  color: #ffffff;
+}

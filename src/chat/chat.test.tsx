@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import { editorsIn, folderAccess } from './access';
 import { messageTime, parseMessage, parseSpans, snippet } from './format';
 import { findMentions, mentionedNames, mentionOptions, mentionQuery } from './mentions';
 import { MessageText } from './MessageText';
@@ -86,6 +87,28 @@ describe('MessageText', () => {
   it('highlights mentions', () => {
     const html = renderToStaticMarkup(<MessageText text="hi @Ben" names={names} />);
     expect(html).toContain('<span class="chat-mention">@Ben</span>');
+  });
+});
+
+describe('folder access', () => {
+  const bot = (name: string, canEdit: boolean) => ({ name, canEdit });
+  const ann = bot('Ann', true);
+  const ben = bot('Ben', false);
+  const cat = bot('Cat', true);
+
+  it('says who may change files', () => {
+    const readOnly = 'Bots can read the files here. They cannot change them.';
+    expect(folderAccess([])).toBe(readOnly);
+    expect(folderAccess([ben])).toBe(readOnly);
+    expect(folderAccess([ann])).toBe('Ann can read and change the files here.');
+    expect(folderAccess([ann, ben, cat])).toBe(
+      'Ann and Cat can change the files here. The other bot can only read them.',
+    );
+  });
+
+  it('lets nobody edit without a folder', () => {
+    expect(editorsIn('C:\\dev', [ann, ben])).toEqual([ann]);
+    expect(editorsIn(null, [ann, ben])).toEqual([]);
   });
 });
 

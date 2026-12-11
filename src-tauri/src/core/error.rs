@@ -41,6 +41,12 @@ pub enum ErrorCode {
     ChatBusy,
     /// Bot delete refused while a chat has the bot.
     BotInUse,
+    /// No remote machine with that id.
+    MachineNotFound,
+    /// A remote machine could not be reached over SSH.
+    MachineUnreachable,
+    /// Machine delete refused while it has sessions.
+    MachineInUse,
     /// Filesystem or process I/O failure.
     Io,
     /// Anything else. Should be rare.
@@ -65,6 +71,9 @@ impl ErrorCode {
             Self::BotNotFound => "bot_not_found",
             Self::ChatBusy => "chat_busy",
             Self::BotInUse => "bot_in_use",
+            Self::MachineNotFound => "machine_not_found",
+            Self::MachineUnreachable => "machine_unreachable",
+            Self::MachineInUse => "machine_in_use",
             Self::Io => "io",
             Self::Internal => "internal",
         }
@@ -191,6 +200,9 @@ mod tests {
             ErrorCode::BotNotFound,
             ErrorCode::ChatBusy,
             ErrorCode::BotInUse,
+            ErrorCode::MachineNotFound,
+            ErrorCode::MachineUnreachable,
+            ErrorCode::MachineInUse,
             ErrorCode::Io,
             ErrorCode::Internal,
         ] {

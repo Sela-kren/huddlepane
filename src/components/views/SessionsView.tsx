@@ -11,17 +11,20 @@ import {
   stopSession,
 } from '../../app/commands';
 import { openSessionMenu } from '../../app/menus';
-import type { Profile, Session } from '../../ipc/types';
+import type { Machine, Profile, Session } from '../../ipc/types';
 import { registry } from '../../palette/registry';
 import { beginSessionDrag } from '../../panes/dnd';
 import { activeSessionOf, findGroup } from '../../panes/tree';
 import { useLayoutStore } from '../../stores/layout';
+import { useMachinesStore } from '../../stores/machines';
 import { agentLabel, useProfilesStore } from '../../stores/profiles';
 import { useSessionsStore } from '../../stores/sessions';
 import { useUiStore } from '../../stores/ui';
-import { STATUS_LABELS } from '../labels';
+import { LINK_LABELS, STATUS_LABELS } from '../labels';
 import { AccountBadge, Codicon, StatusDot } from '../primitives';
 import { IconButton, InlineEdit, ViewTitle } from './common';
+import { isFiltering, matchesFilter, useSessionFilter } from './sessionFilter';
+import { SessionFilterBar } from './SessionFilterBar';
 
 const COLLAPSED_KEY = 'agentdeck.sessions.collapsed';
 
@@ -47,6 +50,8 @@ interface GroupDef {
   /** Name of a profile that no longer exists. */
   orphan?: string;
   shells?: boolean;
+  /** Id of a remote machine. */
+  machine?: string;
   sessions: Session[];
 }
 
@@ -54,7 +59,8 @@ type Row =
   | { type: 'group'; key: string; group: GroupDef }
   | { type: 'session'; key: string; session: Session };
 
-function buildGroups(profiles: Profile[], sessions: Session[]): GroupDef[] {
+function buildGroups(profiles: Profile[], machines: Machine[], all: Session[]): GroupDef[] {
+  const sessions = all.filter((s) => !s.machine);
   const byProfile = new Map<string, Session[]>();
   const shells: Session[] = [];
   for (const s of sessions) {
@@ -80,11 +86,24 @@ function buildGroups(profiles: Profile[], sessions: Session[]): GroupDef[] {
     }
   }
   groups.push({ key: 'shells', label: 'Shells', description: '', shells: true, sessions: shells });
+  const remote = new Set(machines.map((m) => m.id));
+  for (const s of all) if (s.machine) remote.add(s.machine);
+  for (const id of remote) {
+    const m = machines.find((x) => x.id === id);
+    groups.push({
+      key: `machine:${id}`,
+      label: m?.name ?? 'Unknown machine',
+      description: m && m.link !== 'unknown' ? LINK_LABELS[m.link] : '',
+      machine: id,
+      sessions: all.filter((s) => s.machine === id),
+    });
+  }
   return groups;
 }
 
 export function SessionsView() {
   const profiles = useProfilesStore((s) => s.profiles);
+  const machines = useMachinesStore((s) => s.machines);
   const sessions = useSessionsStore((s) => s.sessions);
   const loaded = useSessionsStore((s) => s.loaded);
   const renaming = useUiStore((s) => s.renaming);
@@ -96,19 +115,36 @@ export function SessionsView() {
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
 
-  const groups = useMemo(() => buildGroups(profiles, sessions), [profiles, sessions]);
+  const text = useSessionFilter((s) => s.text);
+  const status = useSessionFilter((s) => s.status);
+  const filtering = isFiltering({ text, status });
+  const renamingId = renaming?.kind === 'session' ? renaming.id : null;
+  const groups = useMemo(() => {
+    if (!filtering) return buildGroups(profiles, machines, sessions);
+    const matches = sessions.filter(
+      (s) =>
+        s.id === renamingId ||
+        matchesFilter(
+          s,
+          profiles.find((p) => p.name === s.profile),
+          { text, status },
+        ),
+    );
+    return buildGroups(profiles, machines, matches).filter((g) => g.sessions.length > 0);
+  }, [profiles, machines, sessions, filtering, text, status, renamingId]);
   const rows = useMemo(() => {
     const out: Row[] = [];
     for (const g of groups) {
       out.push({ type: 'group', key: g.key, group: g });
-      if (!collapsed.has(g.key)) {
+      if (filtering || !collapsed.has(g.key)) {
         for (const s of g.sessions) out.push({ type: 'session', key: `s:${s.id}`, session: s });
       }
     }
     return out;
-  }, [groups, collapsed]);
+  }, [groups, collapsed, filtering]);
 
   const toggle = (key: string, force?: boolean) => {
+    if (filtering) return; // every match is shown
     const next = new Set(collapsed);
     const isCollapsed = next.has(key);
     const collapse = force === undefined ? !isCollapsed : !force;
@@ -161,7 +197,7 @@ export function SessionsView() {
       case 'ArrowRight':
         if (row.type === 'group') {
           e.preventDefault();
-          if (collapsed.has(row.key)) toggle(row.key, true);
+          if (!filtering && collapsed.has(row.key)) toggle(row.key, true);
           else move(1);
         }
         break;
@@ -218,6 +254,11 @@ export function SessionsView() {
           onClick={() => void newShell()}
         />
         <IconButton
+          icon="search"
+          label={`Search All Terminals (${registry.shortcut('terminal.searchAll') ?? ''})`}
+          onClick={() => registry.run('terminal.searchAll')}
+        />
+        <IconButton
           icon="refresh"
           label="Refresh"
           onClick={() => {
@@ -237,6 +278,16 @@ export function SessionsView() {
           }}
         />
       </ViewTitle>
+      <SessionFilterBar
+        onDown={() => {
+          const first = rows.find((r) => r.type === 'session');
+          if (first) focusRow(first.key);
+        }}
+        onEnter={() => {
+          const first = rows.find((r) => r.type === 'session');
+          if (first?.type === 'session') void startOrOpen(first.session.id);
+        }}
+      />
       <div className="sidebar-body scroll">
         <div className="tree" role="tree" aria-label="Sessions" ref={treeRef}>
           {rows.map((row, index) => {
@@ -251,7 +302,7 @@ export function SessionsView() {
                 <GroupRow
                   key={row.key}
                   group={row.group}
-                  expanded={!collapsed.has(row.key)}
+                  expanded={filtering || !collapsed.has(row.key)}
                   onToggle={() => toggle(row.key)}
                   {...common}
                 />
@@ -270,6 +321,12 @@ export function SessionsView() {
             );
           })}
         </div>
+        {filtering && groups.length === 0 && sessions.length > 0 && (
+          <div className="tree-empty">
+            No sessions match.{' '}
+            <a onClick={() => useSessionFilter.getState().clear()}>Clear the filter</a>.
+          </div>
+        )}
         {empty && (
           <div className="tree-empty">
             No sessions yet. <a onClick={() => newSessionDialog()}>Start a session</a> or{' '}
@@ -327,6 +384,8 @@ function GroupRow({
       </span>
       {group.shells ? (
         <Codicon name="terminal" style={{ marginRight: 6, fontSize: 16 }} />
+      ) : group.machine ? (
+        <Codicon name="remote" style={{ marginRight: 6, fontSize: 16 }} />
       ) : (
         <span style={{ marginRight: 6, display: 'inline-flex' }}>
           <AccountBadge profile={group.profile} name={group.orphan} />
@@ -337,6 +396,12 @@ function GroupRow({
       <span className="row-actions">
         {group.shells ? (
           <IconButton icon="add" label="New Shell" onClick={() => void newShell()} />
+        ) : group.machine ? (
+          <IconButton
+            icon="add"
+            label={`New Session on ${group.label}`}
+            onClick={() => newSessionDialog({ machine: group.machine })}
+          />
         ) : group.profile ? (
           <IconButton
             icon="add"

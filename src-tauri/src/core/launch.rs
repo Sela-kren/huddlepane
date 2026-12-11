@@ -231,8 +231,13 @@ pub fn resolve_command_line(
     Ok(wrap_for_platform(&resolved, words))
 }
 
-/// Resolve the program for a profile's agent.
-pub fn resolve_agent(runner: &dyn CommandRunner, agent: &AgentKind) -> AppResult<Launch> {
+/// Resolve the program for a profile's agent. `args` are added to the
+/// command (not for custom agents).
+pub fn resolve_agent(
+    runner: &dyn CommandRunner,
+    agent: &AgentKind,
+    args: Vec<String>,
+) -> AppResult<Launch> {
     match agent {
         AgentKind::Custom { command } => resolve_command_line(runner, command, install_hint(agent)),
         other => {
@@ -240,7 +245,7 @@ pub fn resolve_agent(runner: &dyn CommandRunner, agent: &AgentKind) -> AppResult
             let resolved = runner
                 .which(bin)
                 .ok_or_else(|| not_on_path(bin, install_hint(other)))?;
-            Ok(wrap_for_platform(&resolved, Vec::new()))
+            Ok(wrap_for_platform(&resolved, args))
         }
     }
 }
@@ -374,10 +379,10 @@ mod tests {
     #[test]
     fn missing_agent_has_hint() {
         let m = MockRunner::new();
-        let err = resolve_agent(&m, &AgentKind::Codex).unwrap_err();
+        let err = resolve_agent(&m, &AgentKind::Codex, Vec::new()).unwrap_err();
         assert_eq!(err.code, ErrorCode::AgentNotOnPath);
         assert!(err.message.contains("@openai/codex"), "{}", err.message);
-        let err = resolve_agent(&m, &AgentKind::Claude).unwrap_err();
+        let err = resolve_agent(&m, &AgentKind::Claude, Vec::new()).unwrap_err();
         assert!(err.message.contains("code.claude.com"));
         let err = resolve_command_line(&m, "nope --x", "Check it.").unwrap_err();
         assert_eq!(err.code, ErrorCode::AgentNotOnPath);
@@ -388,7 +393,7 @@ mod tests {
     fn found_agent() {
         let m = MockRunner::new();
         m.add_on_path("claude");
-        let l = resolve_agent(&m, &AgentKind::Claude).unwrap();
+        let l = resolve_agent(&m, &AgentKind::Claude, Vec::new()).unwrap();
         assert!(l.program.ends_with("claude"), "{l:?}");
         assert!(l.args.is_empty());
         let l = resolve_command_line(&m, "claude --resume", "").unwrap();

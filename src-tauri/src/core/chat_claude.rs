@@ -1,23 +1,28 @@
 //! [`BotRunner`] for Claude Code: one `claude -p` process per turn.
 //!
 //! The prompt goes in on stdin and the reply comes back as JSON, so the chat
-//! never depends on terminal output. Bots are read-only: `--restricted`
-//! removes the tools that run commands, ignores the project's own settings
-//! and hooks, and confines the file tools to the chat's folder; `--tools`
-//! leaves only reading and searching; `--permission-prompts none` denies
-//! anything that would ask.
+//! never depends on terminal output. `--restricted` removes the tools that
+//! run commands, ignores the project's own settings and hooks, and confines
+//! the file tools to the chat's folder; `--tools` leaves only reading and
+//! searching; `--permission-prompts none` denies anything that would ask.
+//!
+//! A bot that may change files also gets Edit and Write. `--permission-mode
+//! acceptEdits` approves them, except on the paths Claude Code protects, where
+//! it asks, which here means no. A settings file ([`edit_rules`]) denies more.
 
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::chat::{BotRunner, BotTurn, TurnError};
+use super::fsutil;
 use super::launch;
-use super::profile::AgentKind;
+use super::profile::{AgentKind, CONFIG_ENV};
 use super::runner::CommandRunner;
 
 /// Longest a single reply may take.
@@ -34,6 +39,45 @@ const UNSET: &[&str] = &[
     "AGENTDECK_NAME",
     "AGENTDECK_PROFILE",
 ];
+
+/// What a bot may never change, at any depth of the chat's folder: files that
+/// run code by themselves, or that steer or unlock an agent later. Claude Code
+/// protects some of these itself; a deny rule also holds where it does not.
+const LOCKED: &[&str] = &[
+    ".git",
+    ".githooks",
+    ".husky",
+    ".github",
+    ".claude",
+    ".mcp.json",
+    ".codex",
+    ".gemini",
+    ".cursor",
+    ".vscode",
+    ".idea",
+    ".devcontainer",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "AGENTS.md",
+    "GEMINI.md",
+];
+
+/// Claude Code settings for a bot that may change files. An `Edit` rule covers
+/// every tool that writes.
+fn edit_rules() -> Value {
+    let deny: Vec<String> = LOCKED.iter().map(|p| format!("Edit({p})")).collect();
+    json!({
+        "permissions": {
+            "deny": deny,
+            "blockWritesOutsideWorkingDirectories": true,
+        }
+    })
+}
+
+/// Where a turn's [`edit_rules`] are written: next to the bot's instructions.
+fn rules_file(turn: &BotTurn) -> PathBuf {
+    turn.system_file.with_extension("rules.json")
+}
 
 pub struct ClaudeBotRunner {
     runner: Arc<dyn CommandRunner>,
@@ -53,15 +97,23 @@ fn claude_args(turn: &BotTurn) -> Vec<String> {
         "json",
         "--restricted",
         "--tools",
-        "Read,Glob,Grep",
+        if turn.edit {
+            "Read,Glob,Grep,Edit,Write"
+        } else {
+            "Read,Glob,Grep"
+        },
         "--strict-mcp-config",
         "--disable-slash-commands",
         "--permission-prompts",
         "none",
-        "--append-system-prompt-file",
     ]
     .map(str::to_string)
     .to_vec();
+    if turn.edit {
+        args.extend(["--permission-mode", "acceptEdits", "--settings"].map(str::to_string));
+        args.push(rules_file(turn).to_string_lossy().into_owned());
+    }
+    args.push("--append-system-prompt-file".into());
     args.push(turn.system_file.to_string_lossy().into_owned());
     args.push(
         if turn.resume {
@@ -162,6 +214,10 @@ impl BotRunner for ClaudeBotRunner {
                 launch::install_hint(&AgentKind::Claude)
             ))
         })?;
+        if turn.edit {
+            fsutil::write_json(&rules_file(turn), &edit_rules())
+                .map_err(|e| TurnError::Failed(e.message))?;
+        }
         let start = launch::wrap_for_platform(&claude, claude_args(turn));
         let mut cmd = Command::new(&start.program);
         cmd.args(&start.args)
@@ -172,11 +228,12 @@ impl BotRunner for ClaudeBotRunner {
         for name in UNSET {
             cmd.env_remove(name);
         }
-        cmd.envs(
-            turn.profile
-                .agent
-                .config_env(turn.profile.config_dir.as_ref()),
-        );
+        if std::env::var_os("AGENTDECK_SESSION").is_some() {
+            for name in CONFIG_ENV {
+                cmd.env_remove(name);
+            }
+        }
+        cmd.envs(turn.profile.env());
         no_window(&mut cmd);
         let mut child = cmd
             .spawn()
@@ -233,25 +290,64 @@ mod tests {
                 agent: AgentKind::Claude,
                 color: "#fff".into(),
                 config_dir: "/x".into(),
+                linked: false,
             },
             cwd: "/tmp".into(),
             system_file: "/tmp/s.txt".into(),
             prompt: "secret prompt".into(),
             session_id: "sid".into(),
             resume,
+            edit: false,
         }
     }
 
     #[test]
-    fn bots_are_read_only() {
-        let args = claude_args(&turn(false)).join(" ");
-        assert!(args.contains("--restricted"));
-        assert!(args.contains("--tools Read,Glob,Grep"));
-        assert!(args.contains("--permission-prompts none"));
-        assert!(args.contains("--strict-mcp-config"));
-        assert!(args.ends_with("--session-id sid"));
-        assert!(!args.contains("secret prompt"));
-        assert!(claude_args(&turn(true)).join(" ").ends_with("--resume sid"));
+    fn bots_are_read_only_by_default() {
+        let read_only = |session: &str| {
+            format!(
+                "-p --output-format json --restricted --tools Read,Glob,Grep --strict-mcp-config \
+                 --disable-slash-commands --permission-prompts none \
+                 --append-system-prompt-file /tmp/s.txt {session} sid"
+            )
+        };
+        assert_eq!(
+            claude_args(&turn(false)).join(" "),
+            read_only("--session-id")
+        );
+        assert_eq!(claude_args(&turn(true)).join(" "), read_only("--resume"));
+    }
+
+    #[test]
+    fn editing_bots_get_file_tools_only() {
+        let edit = BotTurn {
+            edit: true,
+            ..turn(false)
+        };
+        let args = claude_args(&edit);
+        let rules = rules_file(&edit).to_string_lossy().into_owned();
+        assert!(rules.ends_with("s.rules.json"));
+        assert_eq!(
+            args.join(" "),
+            format!(
+                "-p --output-format json --restricted --tools Read,Glob,Grep,Edit,Write \
+                 --strict-mcp-config --disable-slash-commands --permission-prompts none \
+                 --permission-mode acceptEdits --settings {rules} \
+                 --append-system-prompt-file /tmp/s.txt --session-id sid"
+            )
+        );
+    }
+
+    #[test]
+    fn edit_rules_lock_git_and_agent_files() {
+        let rules = edit_rules();
+        let permissions = &rules["permissions"];
+        assert_eq!(permissions["blockWritesOutsideWorkingDirectories"], true);
+        let deny = permissions["deny"].as_array().unwrap();
+        for path in [".git", ".claude", ".mcp.json", "CLAUDE.md"] {
+            assert!(deny.contains(&json!(format!("Edit({path})"))), "{path}");
+        }
+        // Nothing is allowed here; only `--permission-mode` grants edits.
+        assert!(permissions.get("allow").is_none());
     }
 
     #[test]

@@ -1,0 +1,84 @@
+/* Session filter and "Search All Terminals". Loaded after index.css. */
+
+.session-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 0 8px 6px 12px;
+}
+.session-filter .box {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding-left: 5px;
+  border: 1px solid var(--input-border);
+  border-radius: 2px;
+  background: var(--input-bg);
+  box-sizing: border-box;
+}
+.session-filter .box:focus-within {
+  border-color: var(--focus);
+}
+.session-filter .box > .codicon[class*='codicon-'] {
+  flex: none;
+  font-size: 14px;
+  color: var(--input-placeholder);
+}
+.session-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  outline: none;
+  user-select: text;
+}
+.session-filter input::placeholder {
+  color: var(--input-placeholder);
+}
+.session-filter .statuses {
+  display: flex;
+  flex: none;
+}
+.session-filter .icon-btn.on {
+  background: color-mix(in srgb, var(--focus) 25%, transparent);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+
+.quick-input.search-all {
+  width: 760px;
+}
+.search-all .qi-list {
+  max-height: 60vh;
+}
+.search-all-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 11px;
+}
+.search-all-group .name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-all .qi-row {
+  padding-left: 19px;
+}
+.search-all .qi-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre;
+}
+.search-all-note {
+  margin-top: 4px;
+  padding: 5px 17px 0;
+  border-top: 1px solid var(--widget-border);
+  color: var(--dim);
+  font-size: 12px;
+}

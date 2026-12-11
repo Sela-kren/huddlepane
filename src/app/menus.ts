@@ -10,6 +10,7 @@ import {
   closeSessionTab,
   confirmRemoveSession,
   openSessionFolder,
+  reconnectSession,
   restartSession,
   splitSession,
   startOrOpen,
@@ -28,6 +29,16 @@ export function sessionMenuItems(id: string): MenuEntry[] {
       icon: stopped ? 'play' : 'go-to-file',
       run: () => void startOrOpen(id),
     },
+    ...(s.status === 'disconnected'
+      ? [
+          {
+            id: 'reconnect',
+            label: 'Reconnect',
+            icon: 'debug-disconnect',
+            run: () => void reconnectSession(id),
+          },
+        ]
+      : []),
     {
       id: 'stop',
       label: 'Stop',
@@ -51,6 +62,7 @@ export function sessionMenuItems(id: string): MenuEntry[] {
       id: 'folder',
       label: 'Open Folder',
       icon: 'folder-opened',
+      disabled: Boolean(s.machine),
       run: () => void openSessionFolder(id),
     },
     'separator',

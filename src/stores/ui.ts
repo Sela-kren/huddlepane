@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 
-import type { Bot, ChatKind, ChatSummary, EnvInfo, Profile } from '../ipc/types';
+import type {
+  Bot,
+  ChatKind,
+  ChatSummary,
+  DetectedAgent,
+  EnvInfo,
+  Machine,
+  Profile,
+} from '../ipc/types';
 
 export interface MenuItem {
   id: string;
@@ -25,6 +33,8 @@ export interface ContextMenuState {
 export interface NewSessionPreset {
   profile?: string | null;
   cwd?: string;
+  /** Id of the remote machine to start it on. */
+  machine?: string;
 }
 
 /** What was typed in the New Chat dialog, kept while a bot is made from it. */
@@ -47,7 +57,11 @@ export type DialogState =
   /** `returnTo`: the chat dialog to go back to, with the new bot picked. */
   | { kind: 'bot'; bot?: Bot; returnTo?: ChatDialogState }
   | { kind: 'newSession'; preset?: NewSessionPreset }
+  /** `newSession`: go on to start a session on the new machine. */
+  | { kind: 'machine'; machine?: Machine; newSession?: boolean }
   | { kind: 'addAccount' }
+  | { kind: 'importAccounts'; found: DetectedAgent[] }
+  | { kind: 'searchTerminals' }
   | { kind: 'accountAdded'; profile: Profile }
   | {
       kind: 'confirm';

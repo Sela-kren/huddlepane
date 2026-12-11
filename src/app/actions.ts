@@ -3,14 +3,18 @@
  * `palette/keybindings.ts` so shortcuts resolve automatically.
  */
 import { useChatsStore } from '../stores/chats';
+import { useMachinesStore } from '../stores/machines';
 import { agentLabel, useProfilesStore } from '../stores/profiles';
 import { useLayoutStore } from '../stores/layout';
 import { useSessionsStore } from '../stores/sessions';
 import { useUiStore } from '../stores/ui';
 import { terminals } from '../terminal/registry';
 import { registry, type Action } from '../palette/registry';
+import { useSessionFilter } from '../components/views/sessionFilter';
 import { useSettingsStore } from '../stores/settings';
+import { THEMES } from '../themes/themes';
 import { newBotDialog, newChatDialog, openChatTab } from './chatCommands';
+import { importAccounts } from './importAccounts';
 import {
   activeSession,
   activeSessionId,
@@ -125,6 +129,16 @@ export function registerActions(): () => void {
         }
       },
     },
+    {
+      id: 'sessions.filter',
+      title: 'Filter Sessions',
+      category: 'Session',
+      icon: 'filter',
+      run: () => {
+        layout().selectView('sessions', { forceShow: true });
+        useSessionFilter.getState().focus();
+      },
+    },
     // Chat
     {
       id: 'chat.new',
@@ -147,6 +161,21 @@ export function registerActions(): () => void {
       category: 'Accounts',
       icon: 'add',
       run: () => useUiStore.getState().openDialog({ kind: 'addAccount' }),
+    },
+    {
+      id: 'account.import',
+      title: 'Use Existing Accounts...',
+      category: 'Accounts',
+      icon: 'desktop-download',
+      run: () => void importAccounts(),
+    },
+    // Remote
+    {
+      id: 'machine.add',
+      title: 'Add Remote Machine...',
+      category: 'Remote',
+      icon: 'remote',
+      run: () => useUiStore.getState().openDialog({ kind: 'machine' }),
     },
     // Layout
     {
@@ -301,6 +330,13 @@ export function registerActions(): () => void {
       },
     },
     {
+      id: 'terminal.searchAll',
+      title: 'Search All Terminals...',
+      category: 'Terminal',
+      icon: 'search',
+      run: () => useUiStore.getState().openDialog({ kind: 'searchTerminals' }),
+    },
+    {
       id: 'terminal.clear',
       title: 'Clear Terminal',
       category: 'Terminal',
@@ -331,22 +367,14 @@ export function registerActions(): () => void {
       icon: 'color-mode',
       run: toggleTheme,
     },
-    {
-      id: 'theme.dark',
-      title: 'Switch Theme: Dark Modern',
+    ...THEMES.map((t): Action => ({
+      id: `theme.${t.id}`,
+      title: `Switch Theme: ${t.label}`,
       category: 'Preferences',
       icon: 'color-mode',
-      when: () => useSettingsStore.getState().settings.theme !== 'dark',
-      run: () => setTheme('dark'),
-    },
-    {
-      id: 'theme.light',
-      title: 'Switch Theme: Light Modern',
-      category: 'Preferences',
-      icon: 'color-mode',
-      when: () => useSettingsStore.getState().settings.theme !== 'light',
-      run: () => setTheme('light'),
-    },
+      when: () => useSettingsStore.getState().settings.theme !== t.id,
+      run: () => setTheme(t.id),
+    })),
   ];
 
   const disposers = actions.map((a) => registry.register(a));
@@ -377,6 +405,15 @@ export function registerActions(): () => void {
         category: 'Session',
         icon: 'add',
         run: () => newSessionDialog({ profile: p.name }),
+      })),
+    ),
+    registry.registerProvider(() =>
+      useMachinesStore.getState().machines.map((m): Action => ({
+        id: `session.newOn:${m.id}`,
+        title: `New Session on Machine: ${m.name}`,
+        category: 'Session',
+        icon: 'remote',
+        run: () => newSessionDialog({ machine: m.id }),
       })),
     ),
   );

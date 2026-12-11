@@ -8,6 +8,7 @@ import {
   PROFILE_NAME_RE,
   type AgentKind,
   type AppError,
+  type DetectedAgent,
   type EnvInfo,
   type ErrorCode,
   type GitInfo,
@@ -18,6 +19,7 @@ import {
 } from '../types';
 import { MockChats, type MockChatsData } from './chats';
 import { FakePty } from './fakePty';
+import { MockMachines, seedMachines, type MockMachine } from './machines';
 
 export interface MockChannel {
   onmessage: (msg: ArrayBuffer) => void;
@@ -30,6 +32,8 @@ interface Persisted {
   settings: Settings;
   /** Missing in state saved before chats existed. */
   chats?: MockChatsData;
+  /** Missing in state saved before remote machines existed. */
+  machines?: MockMachine[];
 }
 
 export interface MockOptions {
@@ -53,6 +57,8 @@ export const MOCK_DEFAULT_SETTINGS: Settings = {
   fontFamily:
     '"Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace',
   scrollback: 10000,
+  notifyInput: true,
+  notifyFinished: false,
 };
 
 const ENV: EnvInfo = {
@@ -94,8 +100,20 @@ function parentDir(path: string): string {
 }
 
 function profile(name: string, agent: AgentKind, color: string): Profile {
-  return { name, agent, color, configDir: `${HOME}\\.agentdeck\\profiles\\${name}` };
+  return {
+    name,
+    agent,
+    color,
+    configDir: `${HOME}\\.agentdeck\\profiles\\${name}`,
+    linked: false,
+  };
 }
+
+/** Agent logins "on this computer". */
+const DETECTED: DetectedAgent[] = [
+  { agent: { type: 'claude' }, configDir: `${HOME}\\.claude`, installed: true },
+  { agent: { type: 'codex' }, configDir: `${HOME}\\.codex`, installed: false },
+];
 
 function seedSession(
   name: string,
@@ -114,6 +132,7 @@ function seedSession(
     worktree: null,
     command: null,
     backend: 'native',
+    machine: null,
     backendName: `agentdeck-${id.slice(0, 8)}`,
     status,
     gitBranch,
@@ -135,7 +154,14 @@ function seed(): Persisted {
     branch: 'agentdeck/billing-rounding',
     repoRoot: 'C:\\dev\\billing',
   };
+  const onMachine = (s: Session, machine: string, command: string | null): Session => ({
+    ...s,
+    machine,
+    command,
+    backend: 'remote',
+  });
   return {
+    machines: seedMachines(),
     profiles: [
       profile('work', { type: 'claude' }, '#d97757'),
       profile('personal', { type: 'claude' }, '#b180d7'),
@@ -147,6 +173,16 @@ function seed(): Persisted {
       billing,
       seedSession('experiments', 'codex-lab', 'C:\\dev\\experiments', 'stopped', 'main', 300),
       seedSession('pwsh', null, 'C:\\dev\\shop-api', 'idle', 'feature/tax-rounding', 30),
+      onMachine(
+        seedSession('api-tests', null, '~/shop-api', 'idle', null, 55),
+        'build-box',
+        'claude',
+      ),
+      onMachine(
+        seedSession('backup', null, '~/backup', 'disconnected', null, 400),
+        'mac-mini',
+        null,
+      ),
     ],
     layout: null,
     settings: { ...MOCK_DEFAULT_SETTINGS },
@@ -176,6 +212,7 @@ export class MockBackend {
   private encoder = new TextEncoder();
   private pickIndex = 0;
   private chats: MockChats;
+  private machines: MockMachines;
   private activityTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: MockOptions = {}) {
@@ -190,8 +227,44 @@ export class MockBackend {
         this.emit(EVENTS.chatChanged, { id });
       },
     });
+    this.state.machines ??= [];
+    this.machines = new MockMachines({
+      machines: this.state.machines,
+      sessions: () => this.state.sessions,
+      delay: options.chatDelay ?? 1500,
+      changed: () => {
+        this.save();
+        this.emit(EVENTS.machinesChanged, null);
+      },
+      add: (req) => {
+        if (req.name && this.nameTaken(req.name)) {
+          throw err(
+            'session_name_clash',
+            `A session named "${req.name}" already exists. Pick another name.`,
+          );
+        }
+        const name = req.name ?? this.uniqueName(req.machine.name);
+        const s = seedSession(name, null, req.cwd, 'idle', null, 0);
+        s.machine = req.machine.id;
+        s.backend = 'remote';
+        s.command = req.command;
+        this.state.sessions.push(s);
+        this.spawn(s, 'idle');
+        this.save();
+        this.emit(EVENTS.sessionsChanged, null);
+        return structuredClone(s);
+      },
+      reached: (machine) => {
+        for (const s of this.state.sessions) {
+          if (s.machine === machine && s.status === 'disconnected') {
+            this.spawn(s, 'idle');
+            this.setStatus(s, 'idle');
+          }
+        }
+      },
+    });
     for (const s of this.state.sessions) {
-      if (s.status !== 'stopped') this.spawn(s, s.status);
+      if (s.status !== 'stopped' && s.status !== 'disconnected') this.spawn(s, s.status);
     }
     if (options.activity) {
       this.activityTimer = setInterval(() => this.activity(), 25_000);
@@ -202,6 +275,7 @@ export class MockBackend {
     if (this.activityTimer) clearInterval(this.activityTimer);
     for (const pty of this.ptys.values()) pty.kill();
     this.chats.dispose();
+    this.machines.dispose();
   }
 
   // ---- events ---------------------------------------------------------------
@@ -294,7 +368,13 @@ export class MockBackend {
             agent: prof.agent.type === 'custom' ? prof.agent.command : prof.agent.type,
             profile: prof.name,
           }
-        : { kind: 'shell' as const, shell: ENV.defaultShell };
+        : session.machine && session.command
+          ? {
+              kind: 'agent' as const,
+              agent: session.command.split(' ')[0] ?? '',
+              profile: 'remote login',
+            }
+          : { kind: 'shell' as const, shell: ENV.defaultShell };
     const pty = new FakePty(
       session.cwd,
       kind,
@@ -388,6 +468,27 @@ export class MockBackend {
         return structuredClone(p);
       }
 
+      case 'agents_detect':
+        return structuredClone(
+          DETECTED.filter(
+            (d) => !this.state.profiles.some((p) => p.linked && p.agent.type === d.agent.type),
+          ),
+        );
+
+      case 'profile_link': {
+        const agent = args.agent as AgentKind;
+        const found = DETECTED.find((d) => d.agent.type === agent.type);
+        if (!found) {
+          throw err('profile_not_found', 'No login for this agent was found on this computer.');
+        }
+        const p = (await this.handle('profile_add', args)) as Profile;
+        const stored = this.findProfile(p.name);
+        stored.linked = true;
+        stored.configDir = found.configDir;
+        this.save();
+        return structuredClone(stored);
+      }
+
       case 'profile_rename': {
         const name = str('name');
         const newName = str('newName');
@@ -406,7 +507,7 @@ export class MockBackend {
           );
         }
         p.name = newName;
-        p.configDir = `${HOME}\\.agentdeck\\profiles\\${newName}`;
+        if (!p.linked) p.configDir = `${HOME}\\.agentdeck\\profiles\\${newName}`;
         for (const s of this.state.sessions) if (s.profile === name) s.profile = newName;
         this.chats.profileRenamed(name, newName);
         this.save();
@@ -529,6 +630,12 @@ export class MockBackend {
 
       case 'pty_attach': {
         const s = this.session(str('sessionId'));
+        if (s.status === 'disconnected') {
+          // ssh runs for a while, then gives up.
+          const attachId = uuid();
+          setTimeout(() => this.emit(EVENTS.ptyExit, { attachId }), 1000);
+          return attachId;
+        }
         const pty = this.ptys.get(s.id);
         if (!pty || !pty.alive) {
           throw err('session_not_found', `Session "${s.name}" is not running. Restart it first.`);
@@ -604,6 +711,13 @@ export class MockBackend {
         window.open(str('url'), '_blank', 'noopener');
         return null;
 
+      case 'notify_show':
+        console.info(`[mock] notification: ${str('title')}: ${str('body')}`);
+        return null;
+
+      case 'window_focused':
+        return typeof document === 'undefined' || document.hasFocus();
+
       case 'pick_folder': {
         await new Promise((r) => setTimeout(r, 150));
         const folder = PICK_FOLDERS[this.pickIndex++ % PICK_FOLDERS.length] ?? null;
@@ -611,6 +725,7 @@ export class MockBackend {
       }
 
       default:
+        if (this.machines.handles(cmd)) return this.machines.handle(cmd, args);
         if (this.chats.handles(cmd)) return this.chats.handle(cmd, args);
         throw err('internal', `The mock does not implement "${cmd}".`);
     }

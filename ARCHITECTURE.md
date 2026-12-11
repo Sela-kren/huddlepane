@@ -49,11 +49,14 @@ src-tauri/src/
   main.rs            argv dispatch: --host | hook | GUI
   lib.rs             Tauri builder, plugin init, command registration, TauriEvents (EventSink)
   commands/          thin #[tauri::command] wrappers, no logic
-    profile.rs       profiles_list, profile_add, profile_rename, profile_delete
+    profile.rs       profiles_list, profile_add, agents_detect, profile_link, profile_rename,
+                     profile_delete
     session.rs       sessions_list, session_create, session_stop, session_restart, session_rename, session_remove
     pty.rs           pty_attach, pty_write, pty_resize, pty_detach
+    remote.rs        machines_list, machine_save, machine_delete, machine_test, machine_reconnect, remote_session_create
     layout.rs        layout_load, layout_save, settings_get, settings_set
     system.rs        env_check, git_info, open_folder, open_url, pick_folder
+    notify.rs        notify_show, window_focused (desktop notifications)
   core/              NO `tauri` imports anywhere in this tree
     mod.rs           Core service (cheap Clone, managed state), CoreConfig, EnvInfo, EventSink, DataSink
     tests.rs         Core tests with an in-memory backend
@@ -68,6 +71,8 @@ src-tauri/src/
     backend.rs       trait SessionBackend, trait SessionStream, select_backend, TmuxBackend
     host.rs          native host daemon: HostInfo, framing, ClientMsg/HostMsg, ring buffer, run_host, HostThread
     host_client.rs   NativeHostBackend (GUI side of the host protocol), spawn_detached_host
+    remote.rs        Machine (machines.json), remote sessions, connection state and retries
+    ssh.rs           ssh argv, remote scripts and their quoting, parsing of the answers (no I/O)
     worktree.rs      GitInfo, WorktreeInfo, git_info, create_worktree
     status.rs        StatusFile, StatusWatcher (notify), effective_status heuristics
     hook.rs          HookEvent, run_hook, Claude settings.json hook merge
@@ -85,6 +90,8 @@ src/
   terminal/          xterm.js wrapper, themes, addons
   palette/           command palette and keybindings
   stores/            zustand stores
+  themes/            built-in color themes
+  app/notifications.ts, app/notifyRules.ts   desktop notifications
 ```
 
 Rules:
@@ -100,7 +107,9 @@ Rules:
   config.toml                     Settings
   layout.json                     opaque layout blob from the frontend
   sessions.json                   { version: 1, sessions: Session[] }
-  profiles.json                   { version: 1, profiles: [{ name, agent, color }] }
+  profiles.json                   { version: 1, profiles: [{ name, agent, color, linked? }] }
+  claude-hooks.json               status hooks for linked Claude profiles (section 9)
+  machines.json                   { version: 1, machines: [{ id, name, destination, port }] }
   host.json                       { port, token, pid } of the native host (0600 on Unix)
   host.lock                       locked by the running host (single instance)
   profiles/<name>/                agent config dir (CLAUDE_CONFIG_DIR / CODEX_HOME)
@@ -109,9 +118,11 @@ Rules:
   logs/host.log                   native host log (truncated past 5 MB)
 ```
 
-All writes are atomic (temp file in the same dir, then rename). A corrupt `sessions.json` or `profiles.json` is moved aside as `*.corrupt-<time>` and startup continues.
+All writes are atomic (temp file in the same dir, then rename). A corrupt `sessions.json`, `profiles.json` or `machines.json` is moved aside as `*.corrupt-<time>` and startup continues.
 
 HuddlePane never reads, copies or logs files that the agent writes inside a profile dir. It creates the dir, sets an env var and, for Claude profiles only, merges its status hooks into `<dir>/settings.json` (section 9). `settings.json` is the only file it ever opens there.
+
+A **linked** profile uses the login the agent already had on this computer (`~/.claude`, `~/.codex`, `~/.gemini`). It has no folder under `profiles/` and sets no env var. HuddlePane never writes to, moves or deletes the agent's own folder: renaming or deleting a linked profile only changes `profiles.json`, and Claude gets its status hooks with `--settings ~/.agentdeck/claude-hooks.json`. `agents_detect` finds these logins by checking which files exist, without opening them.
 
 ## 4. Types
 
@@ -139,16 +150,25 @@ interface Profile {
   name: string; // [a-zA-Z0-9_-]{1,32}, unique, also the dir name
   agent: AgentKind;
   color: string; // CSS color
-  configDir: string; // absolute path of ~/.agentdeck/profiles/<name>/
+  configDir: string; // absolute path of ~/.agentdeck/profiles/<name>/, or the agent's own folder
+  linked: boolean; // uses the login the agent already had on this computer
+}
+
+interface DetectedAgent {
+  agent: AgentKind;
+  configDir: string;
+  installed: boolean; // the program is on PATH
 }
 ```
 
 ### SessionStatus, BackendKind
 
 ```ts
-type SessionStatus = 'working' | 'idle' | 'waiting' | 'stopped';
-type BackendKind = 'tmux' | 'native';
+type SessionStatus = 'working' | 'idle' | 'waiting' | 'stopped' | 'disconnected';
+type BackendKind = 'tmux' | 'native' | 'remote';
 ```
+
+`disconnected` and `remote` belong to sessions on other machines (section 8.3).
 
 ### WorktreeInfo, GitInfo
 
@@ -175,7 +195,8 @@ interface Session {
   cwd: string;
   worktree: WorktreeInfo | null;
   command: string | null; // override; null = profile agent or default shell
-  backend: 'tmux' | 'native';
+  backend: BackendKind;
+  machine: string | null; // id of the machine of a remote session; null = this computer
   backendName: string; // 'agentdeck-<...>' (tmux) or host session name
   status: SessionStatus;
   gitBranch: string | null;
@@ -200,11 +221,33 @@ interface EnvInfo {
 
 ```ts
 interface Settings {
-  theme: 'dark' | 'light';
+  theme: 'dark' | 'light' | 'midnight' | 'ember' | 'paper' | 'high-contrast';
   backend: 'auto' | 'tmux' | 'native'; // default 'auto'
   fontSize: number;
   fontFamily: string;
   scrollback: number; // xterm.js scrollback lines
+  notifyInput: boolean; // desktop notification when a session needs input, default true
+  notifyFinished: boolean; // ... and when it finishes work, default false
+}
+```
+
+### Machine, MachineCheck
+
+```ts
+interface Machine {
+  id: string;
+  name: string; // unique
+  destination: string; // [user@]host or a name from the user's ssh config
+  port: number | null;
+  link: 'unknown' | 'checking' | 'connected' | 'retrying' | 'offline';
+  message: string | null; // why it cannot be reached
+}
+interface MachineCheck {
+  reachable: boolean;
+  message: string | null; // why not
+  signIn: boolean; // ssh wants to ask something first
+  tmux: string | null; // version; null = not found
+  agents: Record<string, boolean>; // claude, codex, gemini, aider
 }
 ```
 
@@ -219,24 +262,27 @@ interface AppError {
 
 Every command rejects with this shape. `message` is a friendly, actionable sentence suitable for a toast. Codes:
 
-| Code                 | Meaning                                              |
-| -------------------- | ---------------------------------------------------- |
-| `tmux_not_installed` | tmux backend requested but tmux is not on PATH       |
-| `agent_not_on_path`  | the profile's agent binary was not found             |
-| `session_name_clash` | a session with that name already exists              |
-| `not_a_git_repo`     | worktree requested but cwd is not inside a git repo  |
-| `profile_exists`     | profile name already taken                           |
-| `profile_not_found`  | no profile with that name                            |
-| `profile_in_use`     | profile rename/delete refused while its sessions run |
-| `session_not_found`  | no session with that id, or the attachment is gone   |
-| `invalid_name`       | name fails validation                                |
-| `host_unavailable`   | the native host could not be started or reached      |
-| `chat_not_found`     | no chat with that id                                 |
-| `bot_not_found`      | no bot with that id                                  |
-| `chat_busy`          | a bot is writing in the chat                         |
-| `bot_in_use`         | bot delete refused while it is in a chat             |
-| `io`                 | filesystem or process failure                        |
-| `internal`           | anything else                                        |
+| Code                  | Meaning                                              |
+| --------------------- | ---------------------------------------------------- |
+| `tmux_not_installed`  | tmux backend requested but tmux is not on PATH       |
+| `agent_not_on_path`   | the profile's agent binary was not found             |
+| `session_name_clash`  | a session with that name already exists              |
+| `not_a_git_repo`      | worktree requested but cwd is not inside a git repo  |
+| `profile_exists`      | profile name already taken                           |
+| `profile_not_found`   | no profile with that name                            |
+| `profile_in_use`      | profile rename/delete refused while its sessions run |
+| `session_not_found`   | no session with that id, or the attachment is gone   |
+| `invalid_name`        | name fails validation                                |
+| `host_unavailable`    | the native host could not be started or reached      |
+| `chat_not_found`      | no chat with that id                                 |
+| `bot_not_found`       | no bot with that id                                  |
+| `chat_busy`           | a bot is writing in the chat                         |
+| `bot_in_use`          | bot delete refused while it is in a chat             |
+| `machine_not_found`   | no remote machine with that id                       |
+| `machine_unreachable` | a remote machine could not be reached over SSH       |
+| `machine_in_use`      | machine delete refused while it has sessions         |
+| `io`                  | filesystem or process failure                        |
+| `internal`            | anything else                                        |
 
 The frontend must treat unknown codes as `internal`.
 
@@ -244,42 +290,52 @@ The frontend must treat unknown codes as `internal`.
 
 Command names are snake_case; arguments are passed as a camelCase object (Tauri maps `newName` to the Rust parameter `new_name`). Optional arguments may be `null` or omitted. Unit results resolve to `null` (typed as `void` in `api.ts`).
 
-| Command           | Arguments                                                 | Result              |
-| ----------------- | --------------------------------------------------------- | ------------------- |
-| `profiles_list`   | none                                                      | `Profile[]`         |
-| `profile_add`     | `{ name, agent: AgentKind, color }`                       | `Profile`           |
-| `profile_rename`  | `{ name, newName }`                                       | `Profile`           |
-| `profile_delete`  | `{ name }`                                                | `void`              |
-| `sessions_list`   | none                                                      | `Session[]`         |
-| `session_create`  | `{ name?, profile?, cwd, command?, worktree: boolean }`   | `Session`           |
-| `session_stop`    | `{ id }`                                                  | `void`              |
-| `session_restart` | `{ id }`                                                  | `Session`           |
-| `session_rename`  | `{ id, name }`                                            | `Session`           |
-| `session_remove`  | `{ id }`                                                  | `void`              |
-| `pty_attach`      | `{ sessionId, cols, rows, onData: Channel<ArrayBuffer> }` | `string` (attachId) |
-| `pty_write`       | `{ attachId, data: string }`                              | `void`              |
-| `pty_resize`      | `{ attachId, cols, rows }`                                | `void`              |
-| `pty_detach`      | `{ attachId }`                                            | `void`              |
-| `layout_load`     | none                                                      | `unknown \| null`   |
-| `layout_save`     | `{ layout: unknown }`                                     | `void`              |
-| `settings_get`    | none                                                      | `Settings`          |
-| `settings_set`    | `{ settings: Settings }`                                  | `void`              |
-| `env_check`       | none                                                      | `EnvInfo`           |
-| `git_info`        | `{ path }`                                                | `GitInfo`           |
-| `open_folder`     | `{ path }`                                                | `void`              |
-| `open_url`        | `{ url }`                                                 | `void`              |
-| `pick_folder`     | none                                                      | `string \| null`    |
-| `bots_list`       | none                                                      | `Bot[]`             |
-| `bot_save`        | `{ id?, name, role, profile }`                            | `Bot`               |
-| `bot_delete`      | `{ id }`                                                  | `void`              |
-| `chats_list`      | none                                                      | `ChatSummary[]`     |
-| `chat_get`        | `{ id }`                                                  | `ChatDetail`        |
-| `chat_create`     | `{ kind, name?, cwd?, botIds }`                           | `ChatDetail`        |
-| `chat_update`     | `{ id, name, botIds }`                                    | `ChatDetail`        |
-| `chat_delete`     | `{ id }`                                                  | `void`              |
-| `chat_send`       | `{ id, text }`                                            | `ChatDetail`        |
-| `chat_stop`       | `{ id }`                                                  | `void`              |
-| `chat_continue`   | `{ id }`                                                  | `void`              |
+| Command                 | Arguments                                                 | Result                              |
+| ----------------------- | --------------------------------------------------------- | ----------------------------------- |
+| `profiles_list`         | none                                                      | `Profile[]`                         |
+| `profile_add`           | `{ name, agent: AgentKind, color }`                       | `Profile`                           |
+| `agents_detect`         | none                                                      | `DetectedAgent[]`                   |
+| `profile_link`          | `{ name, agent, color }`                                  | `Profile`                           |
+| `profile_rename`        | `{ name, newName }`                                       | `Profile`                           |
+| `profile_delete`        | `{ name }`                                                | `void`                              |
+| `sessions_list`         | none                                                      | `Session[]`                         |
+| `session_create`        | `{ name?, profile?, cwd, command?, worktree: boolean }`   | `Session`                           |
+| `session_stop`          | `{ id }`                                                  | `void`                              |
+| `session_restart`       | `{ id }`                                                  | `Session`                           |
+| `session_rename`        | `{ id, name }`                                            | `Session`                           |
+| `session_remove`        | `{ id }`                                                  | `void`                              |
+| `pty_attach`            | `{ sessionId, cols, rows, onData: Channel<ArrayBuffer> }` | `string` (attachId)                 |
+| `pty_write`             | `{ attachId, data: string }`                              | `void`                              |
+| `pty_resize`            | `{ attachId, cols, rows }`                                | `void`                              |
+| `pty_detach`            | `{ attachId }`                                            | `void`                              |
+| `layout_load`           | none                                                      | `unknown \| null`                   |
+| `layout_save`           | `{ layout: unknown }`                                     | `void`                              |
+| `settings_get`          | none                                                      | `Settings`                          |
+| `settings_set`          | `{ settings: Settings }`                                  | `void`                              |
+| `env_check`             | none                                                      | `EnvInfo`                           |
+| `git_info`              | `{ path }`                                                | `GitInfo`                           |
+| `open_folder`           | `{ path }`                                                | `void`                              |
+| `open_url`              | `{ url }`                                                 | `void`                              |
+| `pick_folder`           | none                                                      | `string \| null`                    |
+| `notify_show`           | `{ title, body, target? }`                                | `void`                              |
+| `window_focused`        | none                                                      | `boolean`                           |
+| `bots_list`             | none                                                      | `Bot[]`                             |
+| `bot_save`              | `{ id?, name, role, profile, canEdit }`                   | `Bot`                               |
+| `bot_delete`            | `{ id }`                                                  | `void`                              |
+| `chats_list`            | none                                                      | `ChatSummary[]`                     |
+| `chat_get`              | `{ id }`                                                  | `ChatDetail`                        |
+| `chat_create`           | `{ kind, name?, cwd?, botIds }`                           | `ChatDetail`                        |
+| `chat_update`           | `{ id, name, botIds }`                                    | `ChatDetail`                        |
+| `chat_delete`           | `{ id }`                                                  | `void`                              |
+| `chat_send`             | `{ id, text }`                                            | `ChatDetail`                        |
+| `chat_stop`             | `{ id }`                                                  | `void`                              |
+| `chat_continue`         | `{ id }`                                                  | `void`                              |
+| `machines_list`         | none                                                      | `Machine[]`                         |
+| `machine_save`          | `{ id?, name, destination, port? }`                       | `Machine` without `link`, `message` |
+| `machine_delete`        | `{ id }`                                                  | `void`                              |
+| `machine_test`          | `{ destination, port? }`                                  | `MachineCheck`                      |
+| `machine_reconnect`     | `{ id }`                                                  | `void`                              |
+| `remote_session_create` | `{ machine, name?, cwd, command? }`                       | `Session`                           |
 
 Semantics:
 
@@ -293,18 +349,20 @@ Semantics:
 - `session_rename` changes the display name only; `backendName` is stable.
 - `pty_*`: see section 7. `pty_write.data` is the string from xterm's `onData`, encoded as UTF-8 by the backend.
 - `open_url` opens an `http`/`https` URL (anything else is `io`) in the default browser; terminal links use it, since `window.open` does nothing in the webview.
-- `pick_folder` uses `tauri-plugin-dialog`; `open_folder` and `open_url` use `tauri-plugin-opener`. They are called from Rust, so the webview capability only needs `core:default`.
+- `pick_folder` uses `tauri-plugin-dialog`; `open_folder` and `open_url` use `tauri-plugin-opener`, `notify_show` uses `tauri-plugin-notification`. They are called from Rust, so the webview capability only needs `core:default`.
 
 ## 6. Events
 
 Emitted globally by the backend (`AppHandle::emit`):
 
-| Event              | Payload                                 | When                                      |
-| ------------------ | --------------------------------------- | ----------------------------------------- |
-| `session-status`   | `{ id: string, status: SessionStatus }` | a status file changed or a process exited |
-| `sessions-changed` | none                                    | any session was added, removed or renamed |
-| `pty-exit`         | `{ attachId: string }`                  | an attachment's stream ended by itself    |
-| `chat-changed`     | `{ id: string \| null }`                | a chat changed, or (`null`) the bot list  |
+| Event                | Payload                                 | When                                                 |
+| -------------------- | --------------------------------------- | ---------------------------------------------------- |
+| `session-status`     | `{ id: string, status: SessionStatus }` | a status file changed or a process exited            |
+| `sessions-changed`   | none                                    | any session was added, removed or renamed            |
+| `pty-exit`           | `{ attachId: string }`                  | an attachment's stream ended by itself               |
+| `chat-changed`       | `{ id: string \| null }`                | a chat changed, or (`null`) the bot list             |
+| `notification-click` | `{ target: string }`                    | a desktop notification was clicked                   |
+| `machines-changed`   | none                                    | the machines, or whether one can be reached, changed |
 
 On `sessions-changed` the frontend calls `sessions_list` again.
 
@@ -318,8 +376,27 @@ A bot is a name, a role and a Claude profile. A chat is `direct` (one or two bot
 - A chat pauses after 10 bot replies without a user message, on `chat_stop`, on an error and after an app restart. `chat_continue` resumes it, starting with the bot that was interrupted. A user message to a paused chat drops the queue and starts over.
 - A turn (`core/chat_claude.rs`) is one `claude -p` process: prompt on stdin, JSON on stdout, `CLAUDE_CONFIG_DIR` of the bot's profile. Each bot keeps its own Claude conversation per chat (`--session-id`, then `--resume`) and receives only the messages it has not seen. Editing a chat or a bot starts new conversations with the history replayed.
 - Bots are read-only: `--restricted --tools Read,Glob,Grep --permission-prompts none --strict-mcp-config`. They run in the chat's folder, or in an empty `chats/rooms/<id>/`.
-- Files: `chats/bots.json`, `chats/<id>.json` (messages and queue), `chats/prompts/` (each bot's instructions). Deleting a chat moves its file to `trash/`.
+- A bot with `canEdit` (off by default) may change files in chats that have a folder. It gets `--tools Read,Glob,Grep,Edit,Write --permission-mode acceptEdits --settings <rules>` on top of the flags above, never a tool that runs commands.
+  - `--restricted` confines the file tools to the chat's folder, also through `..`, symlinks and junctions. `acceptEdits` does not cover the paths Claude Code protects (`.git`, `.claude`, `.mcp.json`, `.vscode`, shell and package manager config): it asks, and `--permission-prompts none` turns that into no.
+  - The rules file (`edit_rules` in `core/chat_claude.rs`) denies edits to the `LOCKED` paths, which adds `.github`, `.githooks`, `.codex`, `.gemini`, `.cursor`, `CLAUDE.md` and `AGENTS.md`.
+  - The engine refuses the turn when the folder is, or contains, the home folder or HuddlePane's data, or lies inside that data.
+  - Not prevented: ordinary project files that run later (`package.json` scripts, build files, source code), hard links, and other chats or sessions that edit the same folder at the same time.
+- Files: `chats/bots.json`, `chats/<id>.json` (messages and queue), `chats/prompts/` (each bot's instructions and edit rules). Deleting a chat moves its file to `trash/`.
 - In the frontend a chat is a workspace tab whose id is `chat:<chat id>`.
+- Unread badges (`src/stores/unread.ts`): `ChatSummary.replyCount` counts the messages that are not from the user. How many of them were seen is kept per chat in localStorage (`agentdeck.chats.read`); a chat is seen while its tab is on screen and the window is not hidden. A chat without a mark counts as read.
+
+## 6.2 Desktop notifications
+
+- `src/app/notifyRules.ts` decides (pure, unit tested): a session that starts waiting, or that goes from working to idle after at least 5 s of work, when the user is not looking at it. Looking = the window is in front and the session's tab is visible.
+- No floods: nothing in the first 5 s after app start or after a terminal attaches, once per wait, and finished work once until the user looks. Using the app (focus, key, click, tab change) counts as looking at what it shows.
+- `src/app/notifications.ts` watches the session store and has `sendNotification({ title, body, tabId? })` and `isLookingAt(tabId)` for other features. Never put terminal or chat content in a notification.
+- `notify_show` shows it. The plugin reports a click on Windows only while the notification is on screen, not from the notification center. A click brings the window forward and emits `notification-click` with the `target` tab id.
+- `window_focused` asks Windows for the foreground window: in WebView2 neither `document.hasFocus()` nor the blur event notices a minimized window, and tao's `is_focused` is false while the webview has the keyboard.
+
+## 6.3 Search and themes
+
+- The Sessions view is filtered in the frontend (`components/views/sessionFilter.ts`). "Search All Terminals" (`terminal/searchBuffers.ts`) reads only the xterm.js buffers of terminals that were shown since the app started. Neither reads any file of an agent.
+- `src/themes/themes.ts` lists the themes. App colors are CSS variables selected by `<html data-theme>` (`themes/themes.css`; Dark and Light Modern in `index.css`), terminal colors are in `terminal/theme.ts`. `<html>` also has the class `dark` or `light`. `themes.test.ts` checks every theme: 4.5 to 1 for text (7 to 1 in High Contrast), 3 to 1 for icons.
 
 ## 7. PTY streaming flow
 
@@ -419,6 +496,20 @@ Data frames = keyboard input                     Data frames = terminal output
 A connection that sends `attach` becomes an attach connection for its lifetime; others are control connections. A wrong token gets `error` and the socket is closed. Attaching to an unknown session gets `error` (`session_not_found`). When the process exits, attachments receive a final Data frame with the exit notice, then `exited`, then the socket closes.
 
 `spec` (the create request: cwd and HuddlePane env vars, for re-adoption), `lastOutputMs` (last output that was not input echo, for the activity heuristic) and `tail` (last ~1.5 KB of output as text, for the waiting heuristic) are additive v1 fields; clients treat them as optional.
+
+### 8.3 Remote sessions (`core::remote`, `core::ssh`)
+
+A remote session is a tmux session on another machine, reached with the system's `ssh`. It is not a `SessionBackend`: `Core` hands sessions with `backend: "remote"` to `core::remote`, so the reconcile and adopt logic of the local backends never sees them.
+
+- **Terminal**: each tab runs `ssh -tt -e none <options> [-p <port>] -- <destination> "sh -c '... exec tmux -u attach-session -t =<name>'"` in a local PTY of the GUI process. ssh may ask its questions there. Detach = kill that ssh.
+- **Background** (create, list, stop, test): `ssh -T -n -o BatchMode=yes <options> [-p <port>] -- <destination> "sh -c '<script>'"`, with a hard time limit (25 or 45 s), no console window, and never while holding `Core`'s `ops` lock. BatchMode cannot ask for a password, so the user needs a key, an agent or Tailscale SSH.
+- **Options**: `-a -x`, `ConnectTimeout=10`, `ServerAliveInterval=10`, `ServerAliveCountMax=3`, `ClearAllForwardings=yes`, `ControlMaster=no`, `ControlPath=none` (Windows has none, and a shared connection that died in a sleep hangs everything on it), `PermitLocalCommand=no`, `RemoteCommand=none`. Host key checking stays as the user's ssh sets it up.
+- **Quoting**: the remote login shell may be any shell, so the command is always `sh -c '<fixed script>'` and every value from the user is written in it as `"$(printf %b "<octal escapes>")"`. Destinations have a strict character set and come after `--`. The folder goes through `cd`, not `tmux new-session -c`, which would expand `#(...)`.
+- **Names**: `agentdeck-<slug>-<8 characters of the session id>`. The tmux session carries `AGENTDECK_SESSION=<id>`, and stopping it requires that value to match. Remote sessions are never adopted.
+- **Accounts**: `profile` is `null`. Agents use the login on that machine; the app takes its own and the agents' variables out of ssh's environment, so that no `SendEnv` can send them.
+- **Status**: from memory only, never from a call. A connected terminal = output heuristics (section 9.2, rule 3; hooks do not run there). No terminal = `idle` while the machine answers, else `disconnected`. `stopped` only when a listing that the machine answered does not have the session, or the user stopped it; an ssh exit code or an unclear answer never means that.
+- **Reconnecting**: when a terminal's ssh ends, the machine is listed again after 0, 2, 4, 8, 15, 30, then every 60 s, at most 20 times, then it is `offline` until the user presses Reconnect. A needed password or a changed host key stops the retries at once. A gap of 30 s between two ticks means the computer slept and starts over. When a listing works, `session-status` goes from `disconnected` to `idle` and the frontend attaches again. Machines with running sessions and no terminal are listed every 2 minutes, and once at startup.
+- Removing a `disconnected` session only forgets it.
 
 ## 9. Hook and status flow
 
@@ -531,6 +622,6 @@ Tabs reference sessions by id only. On load, tabs whose session no longer exists
 
 ## 11. Testing
 
-- Rust: unit tests next to each module; `MockRunner` substitutes git/tmux (exact argv asserted), `MockPtyBackend` substitutes PTYs, `core/tests.rs` drives `Core` against an in-memory backend. JSON shape tests pin the wire format of every contract type. `tests/host_integration.rs` runs a real host in-process on a random port with real PTYs. Tests never touch `~/.agentdeck` (they pass explicit temp roots).
+- Rust: unit tests next to each module; `MockRunner` substitutes git/tmux (exact argv asserted), `MockPtyBackend` substitutes PTYs, `core/tests.rs` drives `Core` against an in-memory backend. `core/remote_tests.rs` runs remote sessions against a fake ssh that gives the remote command to a real `sh` with a fake tmux. JSON shape tests pin the wire format of every contract type. `tests/host_integration.rs` runs a real host in-process on a random port with real PTYs. Tests never touch `~/.agentdeck` (they pass explicit temp roots).
 - Manual: `AGENTDECK_HOME=<tmp> cargo run --example hostctl -- <path to agentdeck exe> ensure|create|list|attach|kill|shutdown`.
 - Frontend: vitest for pure logic (stores, layout reducers, keybindings). `src/ipc/api.ts` is the seam to mock.

@@ -1,12 +1,14 @@
 import { activeSessionOf, findGroup } from '../panes/tree';
 import { registry } from '../palette/registry';
 import { useLayoutStore } from '../stores/layout';
+import { useMachine } from '../stores/machines';
 import { agentLabel, useProfilesStore } from '../stores/profiles';
 import { useSessionsStore } from '../stores/sessions';
 import { useSettingsStore } from '../stores/settings';
 import { useUiStore } from '../stores/ui';
 import { toggleTheme } from '../app/commands';
 import { isMockBackend } from '../ipc/api';
+import { themeKind } from '../themes/themes';
 import { AccountBadge, Codicon } from './primitives';
 
 /** Bottom status bar, VS Code style. */
@@ -19,9 +21,11 @@ export function StatusBar() {
     activeSessionOf(s.focusedGroupId ? findGroup(s.root, s.focusedGroupId) : undefined),
   );
   const selectView = useLayoutStore((s) => s.selectView);
+  const dark = themeKind(theme) === 'dark';
   const mock = import.meta.env.DEV && isMockBackend();
 
   const active = sessions.find((s) => s.id === activeId);
+  const machine = useMachine(active?.machine);
   const profile = active?.profile ? profiles.find((p) => p.name === active.profile) : undefined;
   const running = sessions.filter((s) => s.status !== 'stopped').length;
   const waiting = sessions.filter((s) => s.status === 'waiting').length;
@@ -38,11 +42,17 @@ export function StatusBar() {
         <button
           type="button"
           className="status-item remote"
-          title={mock ? 'Local (development mock backend)' : 'Local machine'}
+          title={
+            machine
+              ? `${machine.name} (${machine.destination})`
+              : mock
+                ? 'Local (development mock backend)'
+                : 'Local machine'
+          }
           onClick={() => registry.run('palette.open')}
         >
           <Codicon name="remote" />
-          <span>{mock ? 'Local (mock)' : 'Local'}</span>
+          <span>{machine?.name ?? (mock ? 'Local (mock)' : 'Local')}</span>
         </button>
         {active?.gitBranch && (
           <span className="status-item" title={`Git branch of ${active.name}`}>
@@ -58,7 +68,7 @@ export function StatusBar() {
         )}
       </div>
       <div className="side right">
-        {active && (
+        {active && !active.machine && (
           <button
             type="button"
             className="status-item"
@@ -105,8 +115,8 @@ export function StatusBar() {
         <button
           type="button"
           className="status-item"
-          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          title={`Switch to ${dark ? 'light' : 'dark'} theme`}
+          aria-label={`Switch to ${dark ? 'light' : 'dark'} theme`}
           onClick={toggleTheme}
         >
           <Codicon name="color-mode" />

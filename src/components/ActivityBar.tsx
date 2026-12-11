@@ -2,6 +2,7 @@ import { shortcutFor } from '../palette/keys';
 import type { SidebarView } from '../panes/tree';
 import { useLayoutStore } from '../stores/layout';
 import { useSessionsStore } from '../stores/sessions';
+import { badgeText, useUnreadTotal } from '../stores/unread';
 import { Codicon } from './primitives';
 
 const TOP: { view: SidebarView; label: string; icon: string }[] = [
@@ -19,7 +20,15 @@ export function ActivityBar() {
   const selectView = useLayoutStore((s) => s.selectView);
   const waiting = useSessionsStore((s) => s.sessions.filter((x) => x.status === 'waiting').length);
 
-  const item = (v: SidebarView, label: string, icon: string, badge?: number) => {
+  const unread = useUnreadTotal();
+  const badges: Partial<Record<SidebarView, { count: number; label: string }>> = {
+    sessions: { count: waiting, label: 'waiting for input' },
+    chat: { count: unread, label: unread === 1 ? 'unread message' : 'unread messages' },
+  };
+
+  const item = (v: SidebarView, label: string, icon: string) => {
+    const badge = badges[v];
+    const count = badge?.count ?? 0;
     const active = visible && view === v;
     const sc = v === 'sessions' ? shortcutFor('sidebar.toggle') : undefined;
     return (
@@ -29,12 +38,12 @@ export function ActivityBar() {
         role="tab"
         className={`activity-item ${active ? 'active' : ''}`}
         title={sc ? `${label} (${sc})` : label}
-        aria-label={badge ? `${label}, ${badge} waiting for input` : label}
+        aria-label={badge && count > 0 ? `${label}, ${count} ${badge.label}` : label}
         aria-selected={active}
         onClick={() => selectView(v)}
       >
         <Codicon name={icon} />
-        {badge ? <span className="activity-badge">{badge}</span> : null}
+        {count > 0 && <span className="activity-badge">{badgeText(count)}</span>}
       </button>
     );
   };
@@ -42,7 +51,7 @@ export function ActivityBar() {
   return (
     <nav className="activitybar" aria-label="Activity bar">
       <div role="tablist" aria-orientation="vertical" aria-label="Views">
-        {TOP.map((t) => item(t.view, t.label, t.icon, t.view === 'sessions' ? waiting : undefined))}
+        {TOP.map((t) => item(t.view, t.label, t.icon))}
       </div>
       <div role="tablist" aria-orientation="vertical" aria-label="Manage">
         {item('settings', 'Settings', 'settings-gear')}

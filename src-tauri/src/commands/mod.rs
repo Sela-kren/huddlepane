@@ -10,8 +10,10 @@
 
 pub mod chat;
 pub mod layout;
+pub mod notify;
 pub mod profile;
 pub mod pty;
+pub mod remote;
 pub mod session;
 pub mod system;
 

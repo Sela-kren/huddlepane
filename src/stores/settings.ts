@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 import { settingsGet, settingsSet } from '../ipc/api';
 import type { Settings, Theme } from '../ipc/types';
+import { isTheme, rememberTheme, themeKind } from '../themes/themes';
 
 export const DEFAULT_FONT_FAMILY =
   '"Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace';
@@ -12,6 +13,8 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 14,
   fontFamily: DEFAULT_FONT_FAMILY,
   scrollback: 10000,
+  notifyInput: true,
+  notifyFinished: false,
 };
 
 /** localStorage key read by `public/theme-boot.js` before first paint. */
@@ -20,9 +23,12 @@ export const THEME_CACHE_KEY = 'agentdeck.theme';
 export function applyTheme(theme: Theme): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.toggle('light', theme === 'light');
-  root.classList.toggle('dark', theme === 'dark');
-  root.style.colorScheme = theme;
+  const kind = themeKind(theme);
+  root.classList.toggle('light', kind === 'light');
+  root.classList.toggle('dark', kind === 'dark');
+  root.dataset.theme = theme;
+  root.style.colorScheme = kind;
+  rememberTheme(theme);
   try {
     localStorage.setItem(THEME_CACHE_KEY, theme);
   } catch {
@@ -35,11 +41,13 @@ export function sanitizeSettings(s: Settings): Settings {
   const clamp = (v: number, lo: number, hi: number, d: number) =>
     Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : d;
   return {
-    theme: s.theme === 'light' ? 'light' : 'dark',
+    theme: isTheme(s.theme) ? s.theme : 'dark',
     backend: s.backend === 'tmux' || s.backend === 'native' ? s.backend : 'auto',
     fontSize: clamp(s.fontSize, 6, 40, DEFAULT_SETTINGS.fontSize),
     fontFamily: s.fontFamily.trim() || DEFAULT_FONT_FAMILY,
     scrollback: clamp(s.scrollback, 0, 1_000_000, DEFAULT_SETTINGS.scrollback),
+    notifyInput: s.notifyInput !== false,
+    notifyFinished: s.notifyFinished === true,
   };
 }
 

@@ -18,8 +18,10 @@ pub mod host_client;
 pub mod launch;
 pub mod profile;
 pub mod pty;
+pub mod remote;
 pub mod runner;
 pub mod session;
+pub mod ssh;
 pub mod status;
 #[doc(hidden)]
 pub mod testutil;
@@ -44,8 +46,9 @@ use chat_claude::ClaudeBotRunner;
 use config::{AppPaths, HOME_ENV, Settings};
 use error::{AppError, AppResult, ErrorCode};
 use launch::Launch;
-use profile::{AgentKind, Profile, ProfileStore};
+use profile::{AgentKind, DetectedAgent, Profile, ProfileStore};
 use pty::{PortablePtyBackend, PtyBackend, PtySize};
+use remote::Remote;
 use runner::{CommandRunner, SystemRunner};
 use session::{
     BACKEND_NAME_PREFIX, BackendKind, CreateSessionRequest, ENV_NAME, ENV_PROFILE, ENV_SESSION_ID,
@@ -85,6 +88,8 @@ pub trait EventSink: Send + Sync {
     /// Emit `chat-changed`: a chat was added, changed or removed (`id`), or
     /// the list of bots changed (`None`).
     fn chat_changed(&self, _id: Option<&str>) {}
+    /// Emit `machines-changed`.
+    fn machines_changed(&self) {}
 }
 
 /// Event sink that drops everything (tests, headless use).
@@ -123,6 +128,8 @@ pub struct CoreConfig {
     pub tmux_ctl: Option<Arc<dyn Tmux>>,
     /// The HuddlePane executable, registered as the Claude hook command.
     pub exe: Option<PathBuf>,
+    /// The user's home folder, where agents keep their own logins.
+    pub home: PathBuf,
     /// Runs the turns of chat bots.
     pub bots: Arc<dyn BotRunner>,
 }
@@ -155,6 +162,7 @@ impl CoreConfig {
             tmux,
             tmux_ctl,
             exe,
+            home: home_dir(),
             bots,
         }
     }
@@ -172,6 +180,7 @@ struct Inner {
     profiles: Arc<ProfileStore>,
     chats: ChatService,
     sessions: SessionRegistry,
+    remote: Arc<Remote>,
     attachments: Mutex<HashMap<String, Box<dyn SessionStream>>>,
     /// Serializes session and profile mutations.
     ops: Mutex<()>,
@@ -209,12 +218,13 @@ impl Core {
             tracing::warn!("config.toml unreadable ({err}); using defaults");
             Settings::default()
         });
-        let profiles = match ProfileStore::load(cfg.paths.clone()) {
+        let load = || ProfileStore::load_with_home(cfg.paths.clone(), cfg.home.clone());
+        let profiles = match load() {
             Ok(p) => p,
             Err(err) => {
                 tracing::warn!("profiles.json unreadable ({err}); moved aside");
                 move_aside(&cfg.paths.profiles_file());
-                ProfileStore::load(cfg.paths.clone())?
+                load()?
             }
         };
         let profiles = Arc::new(profiles);
@@ -225,8 +235,10 @@ impl Core {
             Arc::clone(&events),
             cfg.bots,
         );
+        let remote = Remote::load(&cfg.paths, Arc::clone(&cfg.runner), Arc::clone(&cfg.pty));
         Ok(Self {
             inner: Arc::new(Inner {
+                remote: Arc::new(remote),
                 runner: cfg.runner,
                 events,
                 native: cfg.native,
@@ -292,6 +304,7 @@ impl Core {
                     }
                     let core = Core { inner };
                     core.tick(tick);
+                    core.remote_tick(host::now_ms());
                     tick += 1;
                 }
             });
@@ -309,6 +322,8 @@ impl Core {
         match kind {
             BackendKind::Native => Some(Arc::clone(&self.inner.native)),
             BackendKind::Tmux => self.inner.tmux.clone(),
+            // Handled in `remote`.
+            BackendKind::Remote => None,
         }
     }
 
@@ -335,6 +350,22 @@ impl Core {
     pub fn profile_add(&self, name: &str, agent: AgentKind, color: &str) -> AppResult<Profile> {
         let _g = lock(&self.inner.ops);
         self.inner.profiles.add(name, agent, color)
+    }
+
+    /// Agent logins on this computer that could be linked.
+    pub fn agents_detect(&self) -> Vec<DetectedAgent> {
+        let mut found = self.inner.profiles.detect();
+        for d in &mut found {
+            let bin = d.agent.binary();
+            d.installed = bin.is_some_and(|b| self.inner.runner.which(b).is_some());
+        }
+        found
+    }
+
+    /// Add a profile that uses a login the user already has.
+    pub fn profile_link(&self, name: &str, agent: AgentKind, color: &str) -> AppResult<Profile> {
+        let _g = lock(&self.inner.ops);
+        self.inner.profiles.link(name, agent, color)
     }
 
     fn ensure_profile_unused(&self, name: &str, action: &str) -> AppResult<()> {
@@ -536,6 +567,7 @@ impl Core {
             worktree: None,
             command: None,
             backend: kind,
+            machine: None,
             backend_name: b.backend_name.clone(),
             status: SessionStatus::Idle,
             created_at,
@@ -545,6 +577,9 @@ impl Core {
     /// Status of an alive session from the cached backend snapshot, the hook
     /// status file and output heuristics.
     fn compute_status(&self, s: &Session, now: i64) -> SessionStatus {
+        if s.backend == BackendKind::Remote {
+            return self.inner.remote.status(s, now);
+        }
         let snap = lock(&self.inner.live)
             .get(&(s.backend, s.backend_name.clone()))
             .cloned();
@@ -619,7 +654,7 @@ impl Core {
         let mut sessions = self.inner.sessions.list();
         let mut changed = false;
         for s in &mut sessions {
-            if s.status == SessionStatus::Stopped {
+            if s.status == SessionStatus::Stopped || s.backend == BackendKind::Remote {
                 continue;
             }
             let branch = worktree::current_branch(self.inner.runner.as_ref(), Path::new(&s.cwd));
@@ -668,8 +703,26 @@ impl Core {
                 let hint = p.map_or("Check the command.", |p| launch::install_hint(&p.agent));
                 launch::resolve_command_line(runner, cmd, hint)
             }
-            (None, Some(p)) => launch::resolve_agent(runner, &p.agent),
+            (None, Some(p)) => launch::resolve_agent(runner, &p.agent, self.linked_args(p)),
             (None, None) => Ok(launch::default_shell(runner)),
+        }
+    }
+
+    /// Extra arguments for the agent of a linked profile. Its settings belong
+    /// to the user, so the status hooks come from a file of ours instead.
+    fn linked_args(&self, p: &Profile) -> Vec<String> {
+        let (true, AgentKind::Claude, Some(exe)) = (p.linked, &p.agent, &self.inner.exe) else {
+            return Vec::new();
+        };
+        let file = self.inner.paths.claude_hooks_file();
+        let mut doc = serde_json::json!({});
+        hook::merge_hooks(&mut doc, &exe.to_string_lossy(), self.claude_exec_form());
+        match fsutil::write_json(&file, &doc) {
+            Ok(()) => vec!["--settings".into(), file.to_string_lossy().into_owned()],
+            Err(err) => {
+                tracing::warn!("writing status hooks failed: {err}");
+                Vec::new()
+            }
         }
     }
 
@@ -714,10 +767,13 @@ impl Core {
         }
         if let Some(p) = profile {
             env.push((ENV_PROFILE.into(), p.name.clone()));
+            env.extend(p.env());
             let dir = PathBuf::from(&p.config_dir);
-            std::fs::create_dir_all(&dir)?;
-            env.extend(p.agent.config_env(&dir));
+            if !p.linked {
+                std::fs::create_dir_all(&dir)?;
+            }
             if p.agent == AgentKind::Claude
+                && !p.linked
                 && let Some(exe) = &self.inner.exe
             {
                 let exec_form = self.claude_exec_form();
@@ -839,6 +895,7 @@ impl Core {
             worktree,
             command,
             backend: kind,
+            machine: None,
             backend_name: session::backend_name_for(&slug),
             status: SessionStatus::Idle,
             created_at: session::now_rfc3339(),
@@ -856,6 +913,9 @@ impl Core {
     }
 
     pub fn session_stop(&self, id: &str) -> AppResult<()> {
+        if let Some(s) = self.remote_session(id) {
+            return self.remote_stop(&s);
+        }
         let _g = lock(&self.inner.ops);
         let mut s = self.inner.sessions.get(id)?;
         self.backend_for(s.backend)?.kill(&s.backend_name)?;
@@ -871,6 +931,9 @@ impl Core {
 
     /// Respawn a session with the same id, name, cwd, profile and command.
     pub fn session_restart(&self, id: &str) -> AppResult<Session> {
+        if let Some(s) = self.remote_session(id) {
+            return self.remote_restart(s);
+        }
         let _g = lock(&self.inner.ops);
         let mut s = self.inner.sessions.get(id)?;
         let profile = match &s.profile {
@@ -922,6 +985,9 @@ impl Core {
     /// deleted (it may hold uncommitted work); its path is logged and stays
     /// visible in the session's `worktree.path` until then.
     pub fn session_remove(&self, id: &str) -> AppResult<()> {
+        if let Some(s) = self.remote_session(id) {
+            return self.remote_remove(&s);
+        }
         let _g = lock(&self.inner.ops);
         let s = self.inner.sessions.get(id)?;
         if let Some(backend) = self.backend(s.backend)
@@ -960,8 +1026,13 @@ impl Core {
         on_data: DataSink,
     ) -> AppResult<String> {
         let s = self.inner.sessions.get(session_id)?;
-        let backend = self.backend_for(s.backend)?;
-        let mut stream = backend.attach(&s.backend_name, size)?;
+        let remote = s.backend == BackendKind::Remote;
+        let mut stream = if remote {
+            self.remote_attach(&s, size)?
+        } else {
+            self.backend_for(s.backend)?.attach(&s.backend_name, size)?
+        };
+        let session_id = s.id;
         let attach_id = uuid::Uuid::new_v4().to_string();
         let reader = stream.take_reader();
         lock(&self.inner.attachments).insert(attach_id.clone(), stream);
@@ -997,7 +1068,16 @@ impl Core {
                     if let Some(mut stream) = stream {
                         tracing::debug!("attachment {id} ended by itself");
                         let _ = stream.detach();
-                        inner.events.pty_exit(&PtyExitEvent { attach_id: id });
+                        drop(stream);
+                        let core = Core { inner };
+                        if remote {
+                            core.remote_dropped(&session_id);
+                        }
+                        let event = PtyExitEvent { attach_id: id };
+                        core.inner.events.pty_exit(&event);
+                        if remote {
+                            core.remote_tick(host::now_ms());
+                        }
                     }
                 }
             })?;
@@ -1144,5 +1224,7 @@ fn expand_home(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+#[cfg(test)]
+mod remote_tests;
 #[cfg(test)]
 mod tests;

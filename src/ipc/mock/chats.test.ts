@@ -181,5 +181,15 @@ describe('mock chats', () => {
     expect(events).toContainEqual({ id: c.id });
     const list = (await t.b.handle('chats_list')) as ChatSummary[];
     expect(list[0]?.lastMessage?.name).toBe('Ann');
+    // The user's own message is not a reply.
+    expect(list[0]?.replyCount).toBe(1);
+  });
+
+  it('lets a bot change files only when asked to', async () => {
+    const t = await setup();
+    const ann = await t.bot('Ann');
+    expect(ann.canEdit).toBe(false);
+    const saved = (await t.b.handle('bot_save', { ...ann, canEdit: true })) as Bot;
+    expect(saved.canEdit).toBe(true);
   });
 });

@@ -4,8 +4,10 @@ import { reportError } from '../../app/commands';
 import type { BackendPreference, Settings, Theme } from '../../ipc/types';
 import { DEFAULT_FONT_FAMILY, useSettingsStore } from '../../stores/settings';
 import { useUiStore } from '../../stores/ui';
+import { THEMES } from '../../themes/themes';
 import { Codicon } from '../primitives';
 import { ViewTitle } from './common';
+import { MachinesSection } from './MachinesSection';
 
 /** Text/number input that commits on blur or Enter. */
 function CommitInput({
@@ -97,8 +99,11 @@ export function SettingsView() {
             value={settings.theme}
             onChange={(e) => save({ theme: e.target.value as Theme })}
           >
-            <option value="dark">Dark Modern</option>
-            <option value="light">Light Modern</option>
+            {THEMES.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
           </select>
         </Setting>
 
@@ -166,6 +171,34 @@ export function SettingsView() {
             <option value="tmux">tmux</option>
             <option value="native">native (built-in host)</option>
           </select>
+        </Setting>
+
+        <MachinesSection />
+
+        <div className="pane-header bordered" style={{ paddingLeft: 20, cursor: 'default' }}>
+          <span className="title">Notifications</span>
+        </div>
+        <Setting
+          category="Notifications"
+          title="Desktop"
+          description="Show a desktop notification for a session you are not looking at when it:"
+        >
+          <label className="check" style={{ marginBottom: 6 }}>
+            <input
+              type="checkbox"
+              checked={settings.notifyInput}
+              onChange={(e) => save({ notifyInput: e.target.checked })}
+            />
+            <span>Needs your input</span>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={settings.notifyFinished}
+              onChange={(e) => save({ notifyFinished: e.target.checked })}
+            />
+            <span>Finishes work</span>
+          </label>
         </Setting>
 
         <div className="pane-header bordered" style={{ paddingLeft: 20, cursor: 'default' }}>

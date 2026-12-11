@@ -6,22 +6,27 @@ import {
   envCheck,
   layoutLoad,
   onChatChanged,
+  onMachinesChanged,
   onSessionStatus,
   onSessionsChanged,
   type UnlistenFn,
 } from '../ipc/api';
-import type { SessionStatusEvent } from '../ipc/types';
+import type { SessionStatus, SessionStatusEvent } from '../ipc/types';
 import { chatTabId, sessionIdsInTree } from '../panes/tree';
 import { useChatsStore } from '../stores/chats';
 import { flushLayoutSave, startLayoutAutosave, useLayoutStore } from '../stores/layout';
+import { useMachinesStore } from '../stores/machines';
 import { useProfilesStore } from '../stores/profiles';
 import { getSession, useSessionsStore } from '../stores/sessions';
 import { useSettingsStore } from '../stores/settings';
 import { useUiStore } from '../stores/ui';
+import { startUnread } from '../stores/unread';
 import { terminals } from '../terminal/registry';
 import { registerActions } from './actions';
 import { isSessionVisible, openSessionTab, reportError, sessionLabel } from './commands';
+import { offerImportOnce } from './importAccounts';
 import { terminalContextMenu } from './menus';
+import { startNotifications } from './notifications';
 
 function notifyWaiting(e: SessionStatusEvent): void {
   if (e.status !== 'waiting') return;
@@ -35,6 +40,15 @@ function notifyWaiting(e: SessionStatusEvent): void {
     actions: [{ label: 'Show', run: () => openSessionTab(e.id) }],
     timeout: 12000,
   });
+}
+
+/** Tell the terminal that its session ended, runs again or can be reached again. */
+function followStatus(id: string, before: SessionStatus | undefined, now: SessionStatus): void {
+  const down = (s: SessionStatus) => s === 'stopped' || s === 'disconnected';
+  // While disconnected, the terminal's own stream says when it ends.
+  if (!before || before === now || now === 'disconnected') return;
+  if (!down(before) && !down(now)) return;
+  terminals.statusChanged(id, now === 'stopped', before === 'disconnected');
 }
 
 /** Ids that may have a tab: every session and every chat. */
@@ -81,9 +95,7 @@ export async function bootstrap(): Promise<() => void> {
     onSessionStatus((e) => {
       const before = getSession(e.id)?.status;
       useSessionsStore.getState().applyStatus(e);
-      if (before && before !== e.status && (before === 'stopped' || e.status === 'stopped')) {
-        terminals.statusChanged(e.id, e.status === 'stopped');
-      }
+      followStatus(e.id, before, e.status);
       notifyWaiting(e);
     }),
     onSessionsChanged(() => {
@@ -91,6 +103,12 @@ export async function bootstrap(): Promise<() => void> {
         .getState()
         .refresh()
         .catch((err: unknown) => console.warn('sessions_list failed', err));
+    }),
+    onMachinesChanged(() => {
+      useMachinesStore
+        .getState()
+        .refresh()
+        .catch((err: unknown) => console.warn('machines_list failed', err));
     }),
     onChatChanged((e) => {
       const chats = useChatsStore.getState();
@@ -113,6 +131,12 @@ export async function bootstrap(): Promise<() => void> {
       .refresh()
       .catch((err: unknown) => {
         reportError(err, 'Could not load accounts');
+      }),
+    useMachinesStore
+      .getState()
+      .refresh()
+      .catch((err: unknown) => {
+        reportError(err, 'Could not load remote machines');
       }),
     useSessionsStore
       .getState()
@@ -141,14 +165,7 @@ export async function bootstrap(): Promise<() => void> {
       if (st.sessions === prev.sessions || !st.loaded) return;
       useLayoutStore.getState().prune(liveTabIds());
       for (const s of st.sessions) {
-        const old = prev.sessions.find((p) => p.id === s.id);
-        if (
-          old &&
-          old.status !== s.status &&
-          (old.status === 'stopped' || s.status === 'stopped')
-        ) {
-          terminals.statusChanged(s.id, s.status === 'stopped');
-        }
+        followStatus(s.id, prev.sessions.find((p) => p.id === s.id)?.status, s.status);
       }
     }),
   );
@@ -167,6 +184,10 @@ export async function bootstrap(): Promise<() => void> {
   );
 
   cleanups.push(startLayoutAutosave());
+  cleanups.push(startNotifications());
+  cleanups.push(startUnread());
+
+  offerImportOnce().catch((err: unknown) => console.warn('agents_detect failed', err));
 
   const onUnload = () => {
     void flushLayoutSave();

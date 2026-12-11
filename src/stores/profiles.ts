@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { profileAdd, profileDelete, profileRename, profilesList } from '../ipc/api';
+import { profileAdd, profileDelete, profileLink, profileRename, profilesList } from '../ipc/api';
 import type { AgentKind, AgentType, Profile } from '../ipc/types';
 
 interface ProfilesState {
@@ -8,6 +8,8 @@ interface ProfilesState {
   loaded: boolean;
   refresh: () => Promise<void>;
   add: (name: string, agent: AgentKind, color: string) => Promise<Profile>;
+  /** Add the login an agent already has on this computer. */
+  link: (name: string, agent: AgentKind, color: string) => Promise<Profile>;
   rename: (name: string, newName: string) => Promise<Profile>;
   remove: (name: string) => Promise<void>;
 }
@@ -20,6 +22,11 @@ export const useProfilesStore = create<ProfilesState>()((set, get) => ({
   },
   add: async (name, agent, color) => {
     const p = await profileAdd(name, agent, color);
+    set({ profiles: [...get().profiles, p] });
+    return p;
+  },
+  link: async (name, agent, color) => {
+    const p = await profileLink(name, agent, color);
     set({ profiles: [...get().profiles, p] });
     return p;
   },

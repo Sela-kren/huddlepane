@@ -6,6 +6,7 @@ import {
   renameAccount,
   reportError,
 } from '../../app/commands';
+import { importAccounts } from '../../app/importAccounts';
 import type { Profile } from '../../ipc/types';
 import { agentLabel, useProfilesStore } from '../../stores/profiles';
 import { useSessionsStore } from '../../stores/sessions';
@@ -32,6 +33,11 @@ export function AccountsView() {
           icon="add"
           label={`Add Account... (${shortcutFor('account.add') ?? ''})`}
           onClick={addAccount}
+        />
+        <IconButton
+          icon="desktop-download"
+          label="Use Existing Accounts..."
+          onClick={() => void importAccounts()}
         />
         <IconButton
           icon="refresh"
@@ -72,15 +78,16 @@ export function AccountsView() {
         {loaded && profiles.length === 0 && (
           <div className="tree-empty">
             No accounts yet. An account is a separate agent login (for example a work and a personal
-            Claude Code subscription). <a onClick={addAccount}>Add an account</a>.
+            Claude Code subscription). <a onClick={addAccount}>Add an account</a> or{' '}
+            <a onClick={() => void importAccounts()}>use one you already have</a>.
           </div>
         )}
         <div style={{ padding: '12px 20px' }}>
           <div className="note" style={{ fontSize: 12 }}>
             <Codicon name="lock" />
             <div>
-              Each account has its own folder. The agent keeps its login there, and HuddlePane never
-              reads, copies or uploads those credentials.
+              Each account has its own folder, and an existing account keeps the one it had. The
+              agent stores its login there; HuddlePane never reads, copies or uploads it.
             </div>
           </div>
         </div>
@@ -162,6 +169,7 @@ function AccountRow({
         )}
         <span className="sub-description">
           {agentLabel(p.agent)}
+          {p.linked && ' (existing login)'}
           {count > 0 ? `, ${count} session${count === 1 ? '' : 's'}` : ''}
         </span>
       </span>
@@ -172,7 +180,11 @@ function AccountRow({
           onClick={() => newSessionDialog({ profile: p.name })}
         />
         <IconButton icon="edit" label="Rename" onClick={onRename} />
-        <IconButton icon="trash" label="Delete" onClick={() => confirmDeleteAccount(p.name)} />
+        <IconButton
+          icon="trash"
+          label={p.linked ? 'Remove' : 'Delete'}
+          onClick={() => confirmDeleteAccount(p.name)}
+        />
       </span>
     </div>
   );

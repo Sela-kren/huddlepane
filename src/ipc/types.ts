@@ -20,15 +20,27 @@ export interface Profile {
   agent: AgentKind;
   /** CSS color, e.g. `#d97757`. */
   color: string;
-  /** Absolute path of `~/.agentdeck/profiles/<name>/`. */
+  /** Absolute path of `~/.agentdeck/profiles/<name>/`, or the agent's own folder if `linked`. */
   configDir: string;
+  /** Uses the login the agent already had on this computer. */
+  linked: boolean;
+}
+
+/** An agent login found on this computer that is not linked yet. */
+export interface DetectedAgent {
+  agent: AgentKind;
+  configDir: string;
+  /** The agent's program is on PATH. */
+  installed: boolean;
 }
 
 export const PROFILE_NAME_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 
-export type SessionStatus = 'working' | 'idle' | 'waiting' | 'stopped';
+/** `disconnected`: a remote session whose machine cannot be reached right now. */
+export type SessionStatus = 'working' | 'idle' | 'waiting' | 'stopped' | 'disconnected';
 
-export type BackendKind = 'tmux' | 'native';
+/** `remote`: tmux on another machine, over SSH. */
+export type BackendKind = 'tmux' | 'native' | 'remote';
 
 export interface WorktreeInfo {
   path: string;
@@ -47,6 +59,8 @@ export interface Session {
   /** Command override, `null` = profile agent or default shell. */
   command: string | null;
   backend: BackendKind;
+  /** Id of the machine a remote session runs on, `null` = this computer. */
+  machine: string | null;
   /** Name inside the backend (`agentdeck-...` for tmux). */
   backendName: string;
   status: SessionStatus;
@@ -73,7 +87,7 @@ export interface GitInfo {
   root: string | null;
 }
 
-export type Theme = 'dark' | 'light';
+export type Theme = 'dark' | 'light' | 'midnight' | 'ember' | 'paper' | 'high-contrast';
 export type BackendPreference = 'auto' | 'tmux' | 'native';
 
 export interface Settings {
@@ -83,6 +97,10 @@ export interface Settings {
   fontFamily: string;
   /** xterm.js scrollback lines. */
   scrollback: number;
+  /** Desktop notification when a session starts waiting for the user. */
+  notifyInput: boolean;
+  /** Desktop notification when a session finishes work. */
+  notifyFinished: boolean;
 }
 
 /** Error codes returned by every command. Treat unknown codes as `internal`. */
@@ -101,6 +119,9 @@ export type ErrorCode =
   | 'bot_not_found'
   | 'chat_busy'
   | 'bot_in_use'
+  | 'machine_not_found'
+  | 'machine_unreachable'
+  | 'machine_in_use'
   | 'io'
   | 'internal';
 
@@ -131,6 +152,60 @@ export interface CreateSessionArgs {
   worktree: boolean;
 }
 
+// ---- remote machines -------------------------------------------------------
+
+/**
+ * Connection to a machine. `unknown`: not tried yet. `retrying`: not
+ * reachable, will be tried again by itself. `offline`: waits for the user.
+ */
+export type LinkState = 'unknown' | 'checking' | 'connected' | 'retrying' | 'offline';
+
+/** A computer that sessions can run on, reached over SSH. */
+export interface Machine {
+  id: string;
+  /** Unique display name. */
+  name: string;
+  /** `[user@]host` or a name from the user's SSH config. */
+  destination: string;
+  port: number | null;
+  link: LinkState;
+  /** Why it cannot be reached. */
+  message: string | null;
+}
+
+/** Result of `machine_test`. */
+export interface MachineCheck {
+  reachable: boolean;
+  /** Why it is not reachable. */
+  message: string | null;
+  /** ssh wants to ask something first (a password, a new host key). */
+  signIn: boolean;
+  /** tmux version, `null` = not found. */
+  tmux: string | null;
+  /** Agent binary name -> found there. */
+  agents: Record<string, boolean>;
+}
+
+/** Arguments of `machine_save`. */
+export interface SaveMachineArgs {
+  /** Omit to add a machine. */
+  id?: string;
+  name: string;
+  destination: string;
+  port?: number;
+}
+
+/** Arguments of `remote_session_create`. */
+export interface CreateRemoteSessionArgs {
+  /** Machine id. */
+  machine: string;
+  name?: string;
+  /** Folder on the machine; empty = home. */
+  cwd: string;
+  /** What to run there; omit for a plain shell. */
+  command?: string;
+}
+
 // ---- chats -----------------------------------------------------------------
 
 /** A chat bot: a name and a role that runs with one Claude account. */
@@ -142,6 +217,8 @@ export interface Bot {
   role: string;
   /** Account (profile) name. */
   profile: string;
+  /** May change files, in chats that have a project folder. */
+  canEdit: boolean;
 }
 
 /** `direct`: one or two bots, two take turns. `group`: bots answer when mentioned. */
@@ -168,7 +245,7 @@ export interface ChatSummary {
   id: string;
   kind: ChatKind;
   name: string;
-  /** Folder the bots may read, `null` = just talk. */
+  /** Folder the bots may read, and change if allowed to. `null` = just talk. */
   cwd: string | null;
   /** In order; the first is the main bot of a group. */
   botIds: string[];
@@ -176,6 +253,8 @@ export interface ChatSummary {
   /** The bot writing right now. */
   workingBotId: string | null;
   lastMessage: ChatMessage | null;
+  /** Messages that are not from the user. Only grows. */
+  replyCount: number;
   createdAt: string;
 }
 
@@ -190,6 +269,7 @@ export interface SaveBotArgs {
   name: string;
   role: string;
   profile: string;
+  canEdit: boolean;
 }
 
 /** Arguments of `chat_create`. */
@@ -206,6 +286,8 @@ export const EVENTS = {
   sessionsChanged: 'sessions-changed',
   ptyExit: 'pty-exit',
   chatChanged: 'chat-changed',
+  notificationClick: 'notification-click',
+  machinesChanged: 'machines-changed',
 } as const;
 
 export interface SessionStatusEvent {
@@ -216,6 +298,11 @@ export interface SessionStatusEvent {
 /** A chat changed, or (`id: null`) the bots did. */
 export interface ChatChangedEvent {
   id: string | null;
+}
+
+/** A desktop notification was clicked. `target` is the tab id given to `notify_show`. */
+export interface NotificationClickEvent {
+  target: string;
 }
 
 export interface PtyExitEvent {

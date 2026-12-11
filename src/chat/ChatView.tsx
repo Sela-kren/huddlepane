@@ -8,10 +8,11 @@ import { openFolder, toAppError } from '../ipc/api';
 import type { Bot, ChatDetail, ChatMessage } from '../ipc/types';
 import { useChatsStore } from '../stores/chats';
 import { useUiStore } from '../stores/ui';
+import { editorsIn, folderAccess } from './access';
 import { Composer } from './Composer';
 import { messageTime } from './format';
 import { MessageText } from './MessageText';
-import { BotBadge, ChatIcon } from './parts';
+import { BotBadge, ChatIcon, EditMark } from './parts';
 
 /** How close to the end (px) still counts as "at the bottom". */
 const NEAR_BOTTOM = 40;
@@ -174,6 +175,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
 
 function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
   const { cwd } = chat;
+  const editors = editorsIn(cwd, bots);
   return (
     <header className="chat-header">
       <span className="chat-header-icon">
@@ -188,6 +190,7 @@ function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
             <li key={b.id} title={b.role ? `${about}\n${b.role}` : about}>
               <BotBadge botId={b.id} name={b.name} />
               <span>{b.name}</span>
+              {editors.includes(b) && <EditMark title={`${b.name} can change files here`} />}
               {main && <Codicon name="star-full" title="Main bot" />}
             </li>
           );
@@ -197,7 +200,7 @@ function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
         <button
           type="button"
           className="chat-folder"
-          title={`${cwd}\nThe bots can read this folder. Click to open it.`}
+          title={`${cwd}\n${folderAccess(bots)} Click to open it.`}
           onClick={() => {
             openFolder(cwd).catch((err: unknown) => reportError(err, 'Could not open the folder'));
           }}

@@ -92,8 +92,8 @@ fn run(home: &PathBuf, a: &str, b: &str) -> AppResult<()> {
             claude: ClaudeBotRunner::new(Arc::new(SystemRunner)),
         }),
     );
-    let coder = svc.bot_save(None, "Coder", "Writes code", a)?;
-    let reviewer = svc.bot_save(None, "Reviewer", "Finds bugs in code", b)?;
+    let coder = svc.bot_save(None, "Coder", "Writes code", a, false)?;
+    let reviewer = svc.bot_save(None, "Reviewer", "Finds bugs in code", b, false)?;
     let chat = |kind, name: &str| CreateChatRequest {
         kind,
         name: Some(name.to_string()),

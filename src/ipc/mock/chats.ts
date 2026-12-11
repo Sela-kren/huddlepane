@@ -120,7 +120,13 @@ export class MockChats {
       case 'bots_list':
         return structuredClone(data.bots);
       case 'bot_save':
-        return this.saveBot(str('id') || null, str('name'), str('role'), str('profile'));
+        return this.saveBot(
+          str('id') || null,
+          str('name'),
+          str('role'),
+          str('profile'),
+          args.canEdit === true,
+        );
       case 'bot_delete':
         return this.deleteBot(str('id'));
       case 'chats_list':
@@ -198,6 +204,7 @@ export class MockChats {
       state: working ? 'working' : rt.paused && c.pending.length > 0 ? 'paused' : 'idle',
       workingBotId: working ? (c.pending[0] ?? null) : null,
       lastMessage: c.messages[c.messages.length - 1] ?? null,
+      replyCount: c.messages.filter((m) => m.kind !== 'user').length,
       createdAt: c.createdAt,
     });
   }
@@ -219,7 +226,13 @@ export class MockChats {
 
   // ---- bots and chats -----------------------------------------------------------
 
-  private saveBot(id: string | null, name: string, role: string, profile: string): Bot {
+  private saveBot(
+    id: string | null,
+    name: string,
+    role: string,
+    profile: string,
+    canEdit: boolean,
+  ): Bot {
     const { data } = this.host;
     if (!/^[^\s@<>"'`]{1,32}$/u.test(name)) {
       throw err(
@@ -235,7 +248,7 @@ export class MockChats {
     if (account.agent.type !== 'claude') {
       throw err('invalid_name', 'Only Claude Code accounts can be chat bots for now.');
     }
-    const bot: Bot = { id: id ?? crypto.randomUUID(), name, role, profile };
+    const bot: Bot = { id: id ?? crypto.randomUUID(), name, role, profile, canEdit };
     if (id) {
       if (!this.bot(id)) throw err('bot_not_found', 'That bot no longer exists.');
       const busy = data.chats.find((c) => c.botIds.includes(id) && this.rt(c.id).timer);

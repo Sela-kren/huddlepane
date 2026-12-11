@@ -5,6 +5,7 @@ import { Codicon } from '../components/primitives';
 import { useSession } from '../stores/sessions';
 import { useUiStore } from '../stores/ui';
 import { FindWidget } from './FindWidget';
+import { RemoteStrip } from './RemoteStrip';
 import { terminals, useTermUiStore } from './registry';
 
 /**
@@ -42,12 +43,14 @@ export function TerminalView({ sessionId, focused }: { sessionId: string; focuse
   }, [focused, sessionId]);
 
   const ended = ui?.phase === 'ended';
+  const remote = session?.machine && session.status !== 'stopped' ? session : null;
 
   return (
     <div className="term-container">
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
       {ui?.searchOpen && <FindWidget sessionId={sessionId} />}
-      {ended && (
+      {remote && <RemoteStrip session={remote} ended={ended} message={ui?.message} />}
+      {ended && !remote && (
         <div className="term-ended" role="status">
           <Codicon name="debug-stop" />
           <span className="msg">
