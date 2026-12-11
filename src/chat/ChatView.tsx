@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   chatFolderMenuItems,
@@ -12,19 +12,16 @@ import { newShell } from '../app/commands';
 import { Codicon } from '../components/primitives';
 import { IconButton } from '../components/views/common';
 import { toAppError } from '../ipc/api';
-import type { Bot, ChatDetail, ChatMessage } from '../ipc/types';
+import type { Bot, ChatDetail } from '../ipc/types';
 import { useChatsStore } from '../stores/chats';
 import { useUiStore } from '../stores/ui';
 import { editorsIn, folderAccess } from './access';
-import { Composer } from './Composer';
-import { messageTime } from './format';
-import { MessageText } from './MessageText';
+import { Composer, type ComposerHandle } from './Composer';
+import { LiveMessage, Message } from './Message';
 import { BotBadge, ChatIcon, EditMark } from './parts';
 
 /** How close to the end (px) still counts as "at the bottom". */
 const NEAR_BOTTOM = 40;
-/** Messages of one author within this time share a name line. */
-const SAME_TURN_MS = 5 * 60_000;
 
 /** A chat in a workspace tab: messages and the box to write one. */
 export function ChatView({ chatId, focused }: { chatId: string; focused: boolean }) {
@@ -66,7 +63,11 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
     [chat.botIds, allBots],
   );
   const names = useMemo(() => bots.map((b) => b.name), [bots]);
+  const live = useChatsStore((s) => s.live[chat.id]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const mention = useCallback((name: string) => composer.current?.mention(name), []);
+  const [openedAt] = useState(() => Date.now());
   const lastPress = useRef(0);
 
   useEffect(() => {
@@ -92,7 +93,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   useLayoutEffect(() => {
     const el = logRef.current;
     if (el && pinned) el.scrollTop = el.scrollHeight;
-  }, [pinned, count, working, chat.workingBotId]);
+  }, [pinned, count, working, chat.workingBotId, live]);
   useEffect(() => {
     const el = logRef.current;
     if (!el || !pinned) return;
@@ -122,7 +123,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
         lastPress.current = performance.now();
       }}
     >
-      <ChatHeader chat={chat} bots={bots} />
+      <ChatHeader chat={chat} bots={bots} onMention={bots.length > 1 ? mention : undefined} />
       <FolderBar chat={chat} bots={bots} />
       <div className="chat-log-wrap">
         <div
@@ -133,26 +134,48 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
           tabIndex={0}
           onScroll={onScroll}
         >
-          {count === 0 && <EmptyChat chat={chat} bots={bots} />}
-          {chat.messages.map((m, i) => (
-            <Message key={m.id} message={m} previous={chat.messages[i - 1]} names={names} />
-          ))}
-          {writer && (
-            <div className="chat-typing">
-              <BotBadge botId={writer.id} name={writer.name} size="lg" />
-              {writer.name} is writing
-              <span className="chat-dots" aria-hidden>
-                <i />
-                <i />
-                <i />
-              </span>
-            </div>
-          )}
+          <div className="chat-column">
+            {count === 0 && (
+              <EmptyChat
+                chat={chat}
+                bots={bots}
+                onPick={(text) => composer.current?.insert(text)}
+              />
+            )}
+            {chat.messages.map((m, i) => (
+              <Message
+                key={m.id}
+                message={m}
+                previous={chat.messages[i - 1]}
+                names={names}
+                fresh={Date.parse(m.at) > openedAt}
+                onReply={bots.length > 1 ? mention : undefined}
+              />
+            ))}
+            {writer && (
+              <LiveMessage
+                botId={writer.id}
+                name={writer.name}
+                live={live?.botId === writer.id ? live : undefined}
+                names={names}
+                next={chat.queuedBotIds.flatMap((id) => bots.find((b) => b.id === id)?.name ?? [])}
+              />
+            )}
+          </div>
         </div>
-        {!pinned && count > seen && (
-          <button type="button" className="btn chat-jump" onClick={() => setPinned(true)}>
+        {!pinned && (
+          <button
+            type="button"
+            className={`chat-jump ${count > seen ? 'new' : ''}`}
+            title="Go to the newest message"
+            onClick={() => setPinned(true)}
+          >
             <Codicon name="arrow-down" />
-            New messages
+            {count > seen ? (
+              'New messages'
+            ) : (
+              <span className="sr-only">Go to the newest message</span>
+            )}
           </button>
         )}
       </div>
@@ -166,10 +189,14 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
         </div>
       )}
       <Composer
+        ref={composer}
         chatId={chat.id}
         inputRef={inputRef}
+        bots={bots}
+        main={chat.kind === 'group' ? bots[0]?.name : undefined}
+        workingBotId={working ? chat.workingBotId : null}
+        queued={chat.queuedBotIds}
         label={`Message ${chat.name}`}
-        names={bots.length > 1 ? names : []}
         working={working}
         onSend={(text) => {
           setPinned(true);
@@ -181,7 +208,15 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   );
 }
 
-function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
+function ChatHeader({
+  chat,
+  bots,
+  onMention,
+}: {
+  chat: ChatDetail;
+  bots: Bot[];
+  onMention?: (name: string) => void;
+}) {
   const editors = editorsIn(chat.cwd, bots);
   return (
     <header className="chat-header">
@@ -194,11 +229,22 @@ function ChatHeader({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
           const main = chat.kind === 'group' && bots.length > 1 && i === 0;
           const about = `${b.name}${main ? ' (main bot)' : ''}\nAccount ${b.profile}`;
           return (
-            <li key={b.id} title={b.role ? `${about}\n${b.role}` : about}>
-              <BotBadge botId={b.id} name={b.name} />
-              <span>{b.name}</span>
-              {editors.includes(b) && <EditMark title={`${b.name} can change files here`} />}
-              {main && <Codicon name="star-full" title="Main bot" />}
+            <li key={b.id}>
+              <button
+                type="button"
+                title={b.role ? `${about}\n${b.role}` : about}
+                aria-label={onMention ? `Mention ${b.name}` : b.name}
+                disabled={!onMention}
+                onClick={() => onMention?.(b.name)}
+              >
+                <BotBadge botId={b.id} name={b.name} />
+                <span>{b.name}</span>
+                {editors.includes(b) && <EditMark title={`${b.name} can change files here`} />}
+                {main && <Codicon name="star-full" title="Main bot" />}
+                {chat.state === 'working' && chat.workingBotId === b.id && (
+                  <span className="status-dot working" role="img" aria-label="Writing" />
+                )}
+              </button>
             </li>
           );
         })}
@@ -262,84 +308,58 @@ function FolderBar({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
   );
 }
 
-function EmptyChat({ chat, bots }: { chat: ChatDetail; bots: Bot[] }) {
+const IDEAS_IN_FOLDER = [
+  { icon: 'book', text: 'Explain what this project does' },
+  { icon: 'bug', text: 'Look for bugs in this project' },
+  { icon: 'lightbulb', text: 'Suggest what to improve next' },
+];
+const IDEAS = [
+  { icon: 'lightbulb', text: 'Help me think through an idea' },
+  { icon: 'checklist', text: 'Make a step by step plan for ' },
+  { icon: 'comment-discussion', text: 'Give me the pros and cons of ' },
+];
+
+function EmptyChat({
+  chat,
+  bots,
+  onPick,
+}: {
+  chat: ChatDetail;
+  bots: Bot[];
+  onPick: (text: string) => void;
+}) {
   const [first, second] = bots;
+  const ideas = chat.cwd ? IDEAS_IN_FOLDER : IDEAS;
   let help;
-  if (chat.kind === 'group') {
+  if (chat.kind === 'group' && second) {
     help = (
-      <p>
-        Write <b>@{second?.name ?? first?.name ?? 'name'}</b> to ask one bot, or <b>@all</b> to ask
-        everyone. With no @, {first?.name ?? 'the main bot'} answers.
-      </p>
+      <>
+        Write <b>@{second.name}</b> to ask one bot, or <b>@all</b> to ask everyone. With no @,{' '}
+        {first?.name} answers.
+      </>
     );
   } else if (second) {
-    help = (
-      <p>
-        Give {first?.name} and {second.name} a topic. They take turns, and you can join in any time.
-      </p>
-    );
+    help = `Give ${first?.name} and ${second.name} a topic. They take turns, and you can join in any time.`;
   } else {
-    help = <p>Say hello to {first?.name ?? 'your bot'}.</p>;
+    help = first?.role || `Say hello to ${first?.name ?? 'your bot'}.`;
   }
   return (
     <div className="chat-empty">
-      <div className="row">
+      <div className="chat-faces">
         {bots.map((b) => (
           <BotBadge key={b.id} botId={b.id} name={b.name} size="lg" />
         ))}
       </div>
-      {help}
+      <h3>What should we work on?</h3>
+      <p>{help}</p>
+      <div className="chat-ideas">
+        {ideas.map((idea) => (
+          <button key={idea.text} type="button" onClick={() => onPick(idea.text)}>
+            <Codicon name={idea.icon} />
+            {idea.text.trim()}
+          </button>
+        ))}
+      </div>
     </div>
-  );
-}
-
-function Message({
-  message: m,
-  previous,
-  names,
-}: {
-  message: ChatMessage;
-  previous: ChatMessage | undefined;
-  names: readonly string[];
-}) {
-  if (m.kind === 'notice') return <div className="chat-notice">{m.text}</div>;
-  if (m.kind === 'error') {
-    return (
-      <div className="chat-error inline-error">
-        <Codicon name="error" />
-        <div>
-          <b>{m.name} could not answer.</b> {m.text}
-        </div>
-      </div>
-    );
-  }
-  const mine = m.kind === 'user';
-  const time = messageTime(m.at);
-  const follows =
-    previous?.kind === m.kind &&
-    previous.botId === m.botId &&
-    Date.parse(m.at) - Date.parse(previous.at) < SAME_TURN_MS;
-  return (
-    <article
-      className={`chat-msg ${mine ? 'mine' : ''} ${follows ? 'follows' : ''}`}
-      aria-label={`${mine ? 'You' : m.name}, ${time}`}
-    >
-      {!mine && (
-        <span className="chat-avatar">
-          {!follows && <BotBadge botId={m.botId} name={m.name} size="lg" />}
-        </span>
-      )}
-      <div className="chat-body">
-        {!follows && (
-          <div className="chat-meta">
-            {!mine && <span className="chat-author">{m.name}</span>}
-            <time dateTime={m.at}>{time}</time>
-          </div>
-        )}
-        <div className="chat-bubble">
-          <MessageText text={m.text} names={names} />
-        </div>
-      </div>
-    </article>
   );
 }

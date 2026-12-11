@@ -19,6 +19,7 @@ import {
   type Bot,
   type ChatChangedEvent,
   type ChatDetail,
+  type ChatLiveEvent,
   type ChatSummary,
   type CreateChatArgs,
   type CreateRemoteSessionArgs,
@@ -333,6 +334,9 @@ export const onSessionsChanged = (cb: () => void): Promise<UnlistenFn> =>
 
 export const onChatChanged = (cb: (e: ChatChangedEvent) => void): Promise<UnlistenFn> =>
   on<ChatChangedEvent>(EVENTS.chatChanged, cb);
+
+export const onChatLive = (cb: (e: ChatLiveEvent) => void): Promise<UnlistenFn> =>
+  on<ChatLiveEvent>(EVENTS.chatLive, cb);
 
 export const onNotificationClick = (cb: (e: NotificationClickEvent) => void): Promise<UnlistenFn> =>
   on<NotificationClickEvent>(EVENTS.notificationClick, cb);

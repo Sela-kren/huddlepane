@@ -14,6 +14,8 @@ enum Step {
     Missing,
     /// Wait for `release` (or a cancel), then say this.
     Hold(&'static str),
+    /// Use a tool, write some text, then end with this.
+    Work(&'static str),
 }
 
 /// Plays back steps per bot name; a bot without steps says "ok".
@@ -40,7 +42,12 @@ impl Script {
 }
 
 impl BotRunner for Script {
-    fn reply(&self, turn: &BotTurn, cancel: &AtomicBool) -> Result<String, TurnError> {
+    fn reply(
+        &self,
+        turn: &BotTurn,
+        cancel: &AtomicBool,
+        live: &dyn Fn(&LiveTurn),
+    ) -> Result<String, TurnError> {
         let tail = turn.prompt.rsplit_once("It is your turn, ").unwrap().1;
         let bot = tail.split_once(". Write").unwrap().0.to_string();
         self.turns.lock().unwrap().push((bot.clone(), turn.clone()));
@@ -54,6 +61,13 @@ impl BotRunner for Script {
         match step {
             Step::Say(t) => Ok(t.to_string()),
             Step::Fail(t) => Err(TurnError::Failed(t.to_string())),
+            Step::Work(t) => {
+                live(&LiveTurn {
+                    text: "nearly done\n[EN".into(),
+                    steps: vec![read_step()],
+                });
+                Ok(t.to_string())
+            }
             Step::Missing => Err(TurnError::SessionMissing),
             Step::Hold(t) => loop {
                 if cancel.load(Ordering::SeqCst) {
@@ -68,8 +82,16 @@ impl BotRunner for Script {
     }
 }
 
+fn read_step() -> BotStep {
+    BotStep {
+        tool: "Read".into(),
+        target: "a.ts".into(),
+        failed: false,
+    }
+}
+
 #[derive(Default)]
-struct Events(Mutex<Vec<Option<String>>>);
+struct Events(Mutex<Vec<Option<String>>>, Mutex<Vec<ChatLiveEvent>>);
 
 impl EventSink for Events {
     fn session_status(&self, _: &crate::core::session::SessionStatusEvent) {}
@@ -77,6 +99,9 @@ impl EventSink for Events {
     fn pty_exit(&self, _: &crate::core::session::PtyExitEvent) {}
     fn chat_changed(&self, id: Option<&str>) {
         self.0.lock().unwrap().push(id.map(str::to_string));
+    }
+    fn chat_live(&self, event: &ChatLiveEvent) {
+        self.1.lock().unwrap().push(event.clone());
     }
 }
 
@@ -579,6 +604,27 @@ fn chat_sizes_and_folders_are_checked() {
     );
 }
 
+#[test]
+fn a_reply_is_shown_while_it_is_written() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Direct, &[&f.coder]);
+    f.script
+        .push("Coder", &[Step::Work("done [END]"), Step::Say("ok")]);
+    f.send(&id, "go");
+    let d = f.send(&id, "again");
+    let live = f.events.1.lock().unwrap().clone();
+    assert!(live.iter().all(|e| e.id == id && e.bot_id == f.coder.id));
+    let seen: Vec<_> = live.iter().map(|e| (&*e.text, e.steps.len())).collect();
+    // Each turn starts empty, and the end marker is never seen.
+    assert_eq!(seen, [("", 0), ("nearly done", 1), ("", 0)]);
+
+    // What the bot did stays with its message.
+    assert_eq!(d.messages[1].steps, [read_step()]);
+    assert!(d.messages[3].steps.is_empty());
+    let saved = f.reloaded().chat_get(&id).unwrap();
+    assert_eq!(saved.messages, d.messages);
+}
+
 // ---- groups --------------------------------------------------------------------
 
 #[test]
@@ -645,6 +691,10 @@ fn stopped_bot_speaks_first_on_continue() {
     let d = f.svc.chat_get(&id).unwrap();
     assert_eq!(d.summary.state, ChatState::Working);
     assert_eq!(d.summary.working_bot_id.as_ref(), Some(&f.coder.id));
+    assert_eq!(
+        d.summary.queued_bot_ids,
+        std::slice::from_ref(&f.reviewer.id)
+    );
     assert!(f.svc.profile_busy("work") && f.svc.profile_busy("home"));
     let busy = f
         .svc
@@ -806,6 +856,7 @@ fn json_shape_matches_the_contract() {
         "botIds",
         "state",
         "workingBotId",
+        "queuedBotIds",
         "lastMessage",
         "replyCount",
         "createdAt",

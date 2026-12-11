@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import { botsList, chatGet, chatsList, toAppError } from '../ipc/api';
-import type { Bot, ChatDetail, ChatSummary } from '../ipc/types';
+import type { Bot, ChatDetail, ChatLiveEvent, ChatSummary } from '../ipc/types';
 import { PROFILE_COLORS } from './profiles';
 
 interface ChatsState {
@@ -9,6 +9,8 @@ interface ChatsState {
   chats: ChatSummary[];
   /** Messages of the chats opened so far, by chat id. */
   details: Record<string, ChatDetail>;
+  /** What a bot is writing right now, by chat id. */
+  live: Record<string, ChatLiveEvent>;
   loaded: boolean;
   /** Reload bots and chats. Resolves with data at least as new as this call. */
   refresh: () => Promise<void>;
@@ -16,6 +18,7 @@ interface ChatsState {
   loadDetail: (id: string) => Promise<void>;
   /** Put a chat returned by a command in place, without waiting for a reload. */
   applyDetail: (detail: ChatDetail) => void;
+  applyLive: (event: ChatLiveEvent) => void;
 }
 
 /**
@@ -61,13 +64,18 @@ export const useChatsStore = create<ChatsState>()((set, get) => {
     const details = Object.fromEntries(
       Object.entries(get().details).filter(([id]) => live.has(id)),
     );
-    set({ bots, chats, details, loaded: true });
+    const { live: writing } = get();
+    const kept = Object.entries(writing).filter(([id]) =>
+      chats.some((c) => c.id === id && c.state === 'working'),
+    );
+    set({ bots, chats, details, live: Object.fromEntries(kept), loaded: true });
   });
 
   return {
     bots: [],
     chats: [],
     details: {},
+    live: {},
     loaded: false,
     refresh,
 
@@ -88,7 +96,7 @@ export const useChatsStore = create<ChatsState>()((set, get) => {
     },
 
     applyDetail: (detail) => {
-      const { chats, details } = get();
+      const { chats, details, live } = get();
       const summary = toSummary(detail);
       set({
         details: { ...details, [detail.id]: detail },
@@ -96,7 +104,14 @@ export const useChatsStore = create<ChatsState>()((set, get) => {
           ? chats.map((c) => (c.id === detail.id ? summary : c))
           : [...chats, summary],
       });
+      // The finished message takes the place of the one being written.
+      if (live[detail.id] && live[detail.id]?.botId !== detail.workingBotId) {
+        const { [detail.id]: _done, ...rest } = live;
+        set({ live: rest });
+      }
     },
+
+    applyLive: (event) => set({ live: { ...get().live, [event.id]: event } }),
   };
 });
 

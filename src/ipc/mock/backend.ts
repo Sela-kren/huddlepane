@@ -226,6 +226,7 @@ export class MockBackend {
         this.save();
         this.emit(EVENTS.chatChanged, { id });
       },
+      live: (event) => this.emit(EVENTS.chatLive, event),
     });
     this.state.machines ??= [];
     this.machines = new MockMachines({

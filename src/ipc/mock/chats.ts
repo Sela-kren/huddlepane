@@ -10,8 +10,10 @@ import { mentionedNames } from '../../chat/mentions';
 import type {
   AppError,
   Bot,
+  BotStep,
   ChatDetail,
   ChatKind,
+  ChatLiveEvent,
   ChatMessage,
   ChatSummary,
   ErrorCode,
@@ -42,6 +44,8 @@ export interface MockChatsData {
 interface Runtime {
   /** Set while a bot writes; that bot is `pending[0]`. */
   timer: ReturnType<typeof setTimeout> | null;
+  /** Shows the reply as it grows. */
+  typing: ReturnType<typeof setInterval> | null;
   paused: boolean;
   autoReplies: number;
   failed: boolean;
@@ -54,6 +58,8 @@ interface Host {
   profiles: () => Profile[];
   /** Persist and emit `chat-changed`. */
   changed: (id: string | null) => void;
+  /** Emit `chat-live`. */
+  live: (event: ChatLiveEvent) => void;
 }
 
 const COMMANDS = new Set([
@@ -72,9 +78,14 @@ const COMMANDS = new Set([
 
 const LINES = [
   'Here is my plan: check the input first, then call `login()`.\n\n```ts\nif (!email.includes("@")) throw new Error("Enter a valid email");\n```',
-  'Good start. **One problem:** an empty password still gets through. Add a check for that too.',
+  '## Review\n\nGood start. **One problem:** an empty password still gets through.\n\n1. Add a check in `login()`\n2. Show the error next to the field\n\n| Input | Now | Should be |\n| --- | --- | --- |\n| empty | logs in | refused |\n| 3 letters | refused | refused |',
   'Right, I missed that. I would add `if (!password) return false;` before the call.',
   'That covers it. I have nothing else to add.',
+];
+
+const STEPS: BotStep[] = [
+  { tool: 'Grep', target: 'login', failed: false },
+  { tool: 'Read', target: 'src/login.ts', failed: false },
 ];
 
 function err(code: ErrorCode, message: string): AppError {
@@ -94,7 +105,7 @@ export class MockChats {
   }
 
   dispose(): void {
-    for (const rt of this.runtime.values()) if (rt.timer) clearTimeout(rt.timer);
+    for (const rt of this.runtime.values()) this.endTurn(rt);
   }
 
   /** A bot of this account is in a chat where bots are writing. */
@@ -172,7 +183,7 @@ export class MockChats {
   private rt(id: string): Runtime {
     let rt = this.runtime.get(id);
     if (!rt) {
-      rt = { timer: null, paused: false, autoReplies: 0, failed: false };
+      rt = { timer: null, typing: null, paused: false, autoReplies: 0, failed: false };
       this.runtime.set(id, rt);
     }
     return rt;
@@ -203,6 +214,7 @@ export class MockChats {
       botIds: c.botIds,
       state: working ? 'working' : rt.paused && c.pending.length > 0 ? 'paused' : 'idle',
       workingBotId: working ? (c.pending[0] ?? null) : null,
+      queuedBotIds: working ? c.pending.slice(1) : c.pending,
       lastMessage: c.messages[c.messages.length - 1] ?? null,
       replyCount: c.messages.filter((m) => m.kind !== 'user').length,
       createdAt: c.createdAt,
@@ -362,21 +374,48 @@ export class MockChats {
   private stop(c: MockChat): void {
     const rt = this.rt(c.id);
     if (!rt.timer) return;
-    clearTimeout(rt.timer);
-    rt.timer = null;
+    this.endTurn(rt);
     rt.paused = true;
+  }
+
+  private endTurn(rt: Runtime): void {
+    if (rt.timer) clearTimeout(rt.timer);
+    if (rt.typing) clearInterval(rt.typing);
+    rt.timer = null;
+    rt.typing = null;
   }
 
   /** Let the next bot speak, if any is due. */
   private run(c: MockChat): void {
     const rt = this.rt(c.id);
     if (rt.timer || rt.paused || c.pending.length === 0) return;
+    const { delay } = this.host;
+    if (delay >= 200) this.type(c, rt, delay);
     rt.timer = setTimeout(() => {
-      rt.timer = null;
+      this.endTurn(rt);
       this.reply(c, rt);
       this.run(c);
       this.host.changed(c.id);
-    }, this.host.delay);
+    }, delay);
+  }
+
+  /** Show the reply bit by bit, after a look at a file. */
+  private type(c: MockChat, rt: Runtime, delay: number): void {
+    const line = LINES[rt.autoReplies % LINES.length] ?? '';
+    const ticks = Math.max(1, Math.floor(delay / 60));
+    let tick = 0;
+    const show = () => {
+      const part = Math.max(0, (tick / ticks - 0.35) / 0.65);
+      this.host.live({
+        id: c.id,
+        botId: c.pending[0] ?? '',
+        text: line.slice(0, Math.ceil(line.length * part)),
+        steps: tick > ticks * 0.1 && c.cwd ? STEPS : [],
+      });
+      tick++;
+    };
+    show();
+    rt.typing = setInterval(show, 60);
   }
 
   private reply(c: MockChat, rt: Runtime): void {
@@ -404,6 +443,8 @@ export class MockChats {
       text += `\n\n@${other.name} can you check this?`;
     }
     this.push(c, 'bot', bot, text);
+    const said = c.messages[c.messages.length - 1];
+    if (said && c.cwd) said.steps = STEPS;
     rt.autoReplies += 1;
 
     const settled = !endless && rt.autoReplies >= DIRECT_REPLIES;

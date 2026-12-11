@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter};
 
+use crate::core::chat::ChatLiveEvent;
 use crate::core::config::AppPaths;
 use crate::core::session::{PtyExitEvent, SessionStatusEvent, events};
 use crate::core::{Core, CoreConfig, EventSink};
@@ -42,6 +43,12 @@ impl EventSink for TauriEvents {
         let payload = serde_json::json!({ "id": id });
         if let Err(err) = self.0.emit(events::CHAT_CHANGED, payload) {
             tracing::warn!("emit {} failed: {err}", events::CHAT_CHANGED);
+        }
+    }
+
+    fn chat_live(&self, event: &ChatLiveEvent) {
+        if let Err(err) = self.0.emit(events::CHAT_LIVE, event) {
+            tracing::warn!("emit {} failed: {err}", events::CHAT_LIVE);
         }
     }
 

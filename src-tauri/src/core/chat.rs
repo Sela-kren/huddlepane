@@ -15,6 +15,7 @@
 //!
 //! Files: `~/.agentdeck/chats/bots.json` and `~/.agentdeck/chats/<id>.json`.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -99,6 +100,37 @@ pub struct ChatMessage {
     pub text: String,
     /// RFC 3339.
     pub at: String,
+    /// What the bot did before it answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<BotStep>,
+}
+
+/// One tool a bot used, e.g. `Read` of `src/app.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotStep {
+    pub tool: String,
+    /// The file (relative to the chat's folder) or the search. May be empty.
+    pub target: String,
+    /// It was refused or did not work.
+    pub failed: bool,
+}
+
+/// What a bot has written and done so far in a turn that is still going.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveTurn {
+    pub text: String,
+    pub steps: Vec<BotStep>,
+}
+
+/// Payload of `chat-live`. Every event carries all of it, so one may be missed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLiveEvent {
+    pub id: String,
+    pub bot_id: String,
+    pub text: String,
+    pub steps: Vec<BotStep>,
 }
 
 /// A bot's place in a chat.
@@ -170,6 +202,8 @@ pub struct ChatSummary {
     pub state: ChatState,
     /// The bot writing right now.
     pub working_bot_id: Option<String>,
+    /// Bots due to speak next, in order.
+    pub queued_bot_ids: Vec<String>,
     pub last_message: Option<ChatMessage>,
     /// Messages that are not from the user. Only grows, so the frontend can
     /// tell how many are new.
@@ -220,11 +254,16 @@ pub enum TurnError {
 }
 
 /// Runs one headless agent turn. Blocking; must return soon after `cancel`
-/// becomes true. An implementation must never give the agent tools that run
+/// becomes true. Calls `live` as the reply grows. An implementation must never give the agent tools that run
 /// commands, and tools that change files only when `edit` is set, limited to
 /// `cwd`.
 pub trait BotRunner: Send + Sync {
-    fn reply(&self, turn: &BotTurn, cancel: &AtomicBool) -> Result<String, TurnError>;
+    fn reply(
+        &self,
+        turn: &BotTurn,
+        cancel: &AtomicBool,
+        live: &dyn Fn(&LiveTurn),
+    ) -> Result<String, TurnError>;
 }
 
 // ---- pure helpers ---------------------------------------------------------
@@ -396,6 +435,16 @@ fn strip_end(text: &str) -> (String, bool) {
     }
 }
 
+/// A reply that is still being written, without the (start of an) [`END_MARKER`].
+fn unfinished(text: &str) -> &str {
+    let t = text.trim();
+    (1..=END_MARKER.len())
+        .rev()
+        .find_map(|n| t.strip_suffix(&END_MARKER[..n]))
+        .unwrap_or(t)
+        .trim_end()
+}
+
 /// A folder where editing bots would reach far more than a project: a whole
 /// drive, the home folder (or one above it), or HuddlePane's own data.
 fn too_wide_to_edit(dir: &Path, home: &Path, data: &Path) -> bool {
@@ -475,6 +524,7 @@ fn message(kind: MessageKind, bot: Option<&Bot>, text: impl Into<String>) -> Cha
         },
         text: text.into(),
         at: now(),
+        steps: Vec::new(),
     }
 }
 
@@ -552,6 +602,12 @@ impl ChatRec {
             bot_ids: f.members.iter().map(|m| m.bot_id.clone()).collect(),
             state: self.state(),
             working_bot_id: self.speaker.clone(),
+            queued_bot_ids: f
+                .pending
+                .iter()
+                .skip(usize::from(self.speaker.is_some()))
+                .cloned()
+                .collect(),
             last_message: f.messages.last().cloned(),
             reply_count: f
                 .messages
@@ -1080,17 +1136,30 @@ impl ChatService {
             drop(st);
             self.changed(Some(id));
 
+            let steps = RefCell::new(Vec::new());
+            let live = |turn: &LiveTurn| {
+                steps.replace(turn.steps.clone());
+                self.inner.events.chat_live(&ChatLiveEvent {
+                    id: id.to_string(),
+                    bot_id: bot.id.clone(),
+                    text: unfinished(&turn.text).to_string(),
+                    steps: turn.steps.clone(),
+                });
+            };
+            live(&LiveTurn::default());
             let mut session = None;
             let result = prepared.and_then(|mut turn| {
-                let mut reply = self.inner.runner.reply(&turn, &cancel);
+                let mut reply = self.inner.runner.reply(&turn, &cancel, &live);
                 if turn.resume && reply == Err(TurnError::SessionMissing) {
                     turn = self.restart_turn(id, &bot)?;
-                    reply = self.inner.runner.reply(&turn, &cancel);
+                    live(&LiveTurn::default());
+                    reply = self.inner.runner.reply(&turn, &cancel, &live);
                 }
                 session = Some(turn.session_id);
                 reply
             });
-            self.finish_turn(id, &bot, file.messages.len(), session, result);
+            let steps = steps.take();
+            self.finish_turn(id, &bot, file.messages.len(), session, result, steps);
         }
     }
 
@@ -1170,6 +1239,7 @@ impl ChatService {
         seen: usize,
         session: Option<String>,
         result: Result<String, TurnError>,
+        steps: Vec<BotStep>,
     ) {
         let mut st = self.lock();
         let Ok(named) = st.named_members(id) else {
@@ -1203,9 +1273,10 @@ impl ChatService {
                     .filter(|b| **b != bot.id)
                     .for_each(|b| rec.enqueue(b));
                 let text = if text.is_empty() { "(done)" } else { &text };
-                rec.file
-                    .messages
-                    .push(message(MessageKind::Bot, Some(bot), text));
+                rec.file.messages.push(ChatMessage {
+                    steps,
+                    ..message(MessageKind::Bot, Some(bot), text)
+                });
                 rec.auto_replies += 1;
                 if rec.auto_replies >= MAX_AUTO_REPLIES && !rec.file.pending.is_empty() {
                     rec.paused = true;

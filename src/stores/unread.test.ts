@@ -65,6 +65,7 @@ describe('marking chats as read', () => {
     botIds: [],
     state: 'idle',
     workingBotId: null,
+    queuedBotIds: [],
     lastMessage: null,
     replyCount,
     createdAt: '',

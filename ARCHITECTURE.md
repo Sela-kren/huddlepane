@@ -361,6 +361,7 @@ Emitted globally by the backend (`AppHandle::emit`):
 | `sessions-changed`   | none                                    | any session was added, removed or renamed            |
 | `pty-exit`           | `{ attachId: string }`                  | an attachment's stream ended by itself               |
 | `chat-changed`       | `{ id: string \| null }`                | a chat changed, or (`null`) the bot list             |
+| `chat-live`          | `{ id, botId, text, steps }`            | a bot wrote more of the reply it is working on       |
 | `notification-click` | `{ target: string }`                    | a desktop notification was clicked                   |
 | `machines-changed`   | none                                    | the machines, or whether one can be reached, changed |
 

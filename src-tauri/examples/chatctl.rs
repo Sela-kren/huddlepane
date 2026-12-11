@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use agentdeck_lib::core::NoopEvents;
 use agentdeck_lib::core::chat::{
-    BotRunner, BotTurn, ChatKind, ChatService, ChatState, CreateChatRequest, MessageKind, TurnError,
+    BotRunner, BotTurn, ChatKind, ChatService, ChatState, CreateChatRequest, LiveTurn, MessageKind,
+    TurnError,
 };
 use agentdeck_lib::core::chat_claude::ClaudeBotRunner;
 use agentdeck_lib::core::config::AppPaths;
@@ -34,11 +35,16 @@ struct RealAccounts {
 }
 
 impl BotRunner for RealAccounts {
-    fn reply(&self, turn: &BotTurn, cancel: &AtomicBool) -> Result<String, TurnError> {
+    fn reply(
+        &self,
+        turn: &BotTurn,
+        cancel: &AtomicBool,
+        live: &dyn Fn(&LiveTurn),
+    ) -> Result<String, TurnError> {
         let mut turn = turn.clone();
         let dir = self.root.profile_dir(&turn.profile.name);
         turn.profile.config_dir = dir.to_string_lossy().into_owned();
-        self.claude.reply(&turn, cancel)
+        self.claude.reply(&turn, cancel, live)
     }
 }
 

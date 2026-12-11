@@ -28,6 +28,8 @@ pub mod events {
     /// Payload: `{ "id": string | null }`: the chat that changed, or `null` when
     /// the list of bots did.
     pub const CHAT_CHANGED: &str = "chat-changed";
+    /// Payload: [`crate::core::chat::ChatLiveEvent`].
+    pub const CHAT_LIVE: &str = "chat-live";
     /// No payload. The list of remote machines, or whether one can be
     /// reached, changed.
     pub const MACHINES_CHANGED: &str = "machines-changed";

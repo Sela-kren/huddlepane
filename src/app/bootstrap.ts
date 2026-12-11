@@ -6,6 +6,7 @@ import {
   envCheck,
   layoutLoad,
   onChatChanged,
+  onChatLive,
   onMachinesChanged,
   onSessionStatus,
   onSessionsChanged,
@@ -117,6 +118,7 @@ export async function bootstrap(): Promise<() => void> {
       // Messages are only loaded for chats that have been opened.
       if (e.id && chats.details[e.id]) chats.loadDetail(e.id).catch(failed);
     }),
+    onChatLive((e) => useChatsStore.getState().applyLive(e)),
   );
 
   await Promise.all([

@@ -88,6 +88,8 @@ pub trait EventSink: Send + Sync {
     /// Emit `chat-changed`: a chat was added, changed or removed (`id`), or
     /// the list of bots changed (`None`).
     fn chat_changed(&self, _id: Option<&str>) {}
+    /// Emit `chat-live`: a bot wrote more of the reply it is working on.
+    fn chat_live(&self, _event: &chat::ChatLiveEvent) {}
     /// Emit `machines-changed`.
     fn machines_changed(&self) {}
 }

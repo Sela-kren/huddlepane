@@ -89,3 +89,29 @@ export function mentionOptions(query: string, names: readonly string[]): string[
   const all = names.length > 1 ? [...names, 'all'] : [...names];
   return all.filter((n) => n.toLowerCase().startsWith(q));
 }
+
+/**
+ * Mention a bot (or `all`) at the start of `text`, or take its mentions out
+ * when there are some. `all` replaces single bots, and the other way around.
+ */
+export function toggleMention(text: string, name: string, names: readonly string[]): string {
+  const found = findMentions(text, names);
+  const all = name === 'all';
+  const on = found.some((m) => (all ? m.name === null : m.name === name));
+  let rest = text;
+  for (const m of [...found].reverse()) {
+    const mine = all ? m.name === null : m.name === name;
+    const clash = all ? m.name !== null : m.name === null;
+    if (on ? !mine : !clash) continue;
+    rest = rest.slice(0, m.start) + rest.slice(m.end).replace(/^ /, '');
+  }
+  if (on) return rest;
+  // After the mentions that already lead the text.
+  let at = 0;
+  for (const m of findMentions(rest, names)) {
+    if (rest.slice(at, m.start).trim()) break;
+    at = m.end;
+  }
+  const head = rest.slice(0, at);
+  return `${head}${head ? ' ' : ''}@${name} ${rest.slice(at).trimStart()}`;
+}

@@ -1,37 +1,58 @@
 import {
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
+  type Ref,
   type RefObject,
 } from 'react';
 
 import { Codicon } from '../components/primitives';
-import { mentionOptions, mentionQuery } from './mentions';
+import type { Bot } from '../ipc/types';
+import { findMentions, mentionOptions, mentionQuery, toggleMention } from './mentions';
+import { BotBadge } from './parts';
 
 /** Unsent text per chat, so switching tabs does not lose it. */
 const drafts = new Map<string, string>();
 
-const MAX_HEIGHT = 180;
+const MAX_HEIGHT = 220;
+
+export interface ComposerHandle {
+  /** Put text in the box, for the user to finish and send. */
+  insert: (text: string) => void;
+  /** Address a bot. */
+  mention: (name: string) => void;
+}
 
 /** The message box: Enter sends, Shift+Enter starts a new line, @ completes bot names. */
 export function Composer({
+  ref,
   chatId,
   inputRef,
   label,
-  names,
+  bots,
+  main,
   working,
+  workingBotId,
+  queued,
   onSend,
   onStop,
 }: {
+  ref?: Ref<ComposerHandle>;
   chatId: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   /** Placeholder and accessible name. */
   label: string;
-  /** Bots to offer after "@". Empty turns completion off. */
-  names: readonly string[];
+  bots: readonly Bot[];
+  /** The bot that answers when nobody is mentioned. */
+  main: string | undefined;
   working: boolean;
+  /** The bot writing right now. */
+  workingBotId: string | null;
+  /** Ids of the bots that speak next. */
+  queued: readonly string[];
   /** Resolves to false when the message was not sent. */
   onSend: (text: string) => Promise<boolean>;
   onStop: () => void;
@@ -43,6 +64,8 @@ export function Composer({
   const [dismissed, setDismissed] = useState(-1);
   const moveCaret = useRef<number | null>(null);
   const listId = useId();
+  // With one bot there is nobody to choose between.
+  const names = bots.length > 1 ? bots.map((b) => b.name) : [];
 
   const typing = names.length > 0 ? mentionQuery(text, caret) : null;
   const found = typing && typing.start !== dismissed ? mentionOptions(typing.query, names) : [];
@@ -78,6 +101,25 @@ export function Composer({
     change(head + text.slice(caret).replace(/^ /, ''), head.length);
     inputRef.current?.focus();
   };
+
+  const put = (value: string) => {
+    moveCaret.current = value.length;
+    change(value, value.length);
+    inputRef.current?.focus();
+  };
+
+  const toggle = (name: string) => put(toggleMention(text, name, names));
+
+  useImperativeHandle(ref, () => ({
+    insert: put,
+    mention: (name) => {
+      if (findMentions(text, names).some((m) => m.name === name)) inputRef.current?.focus();
+      else toggle(name);
+    },
+  }));
+
+  const said = findMentions(text, names);
+  const everyone = said.some((m) => m.name === null);
 
   const send = async () => {
     const body = text.trim();
@@ -118,62 +160,122 @@ export function Composer({
 
   return (
     <div className="chat-composer">
-      {open && (
-        <div className="chat-mentions" role="listbox" id={listId} aria-label="Bots">
-          {options.map((name, i) => (
-            <div
-              key={name}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === choice}
-              className={`chat-mention-option ${i === choice ? 'selected' : ''}`}
-              onPointerDown={(e) => {
-                // Keep the focus in the text box.
-                e.preventDefault();
-                pick(name);
-              }}
-            >
-              <Codicon name={name === 'all' ? 'organization' : 'hubot'} />
-              <span>@{name}</span>
-              {name === 'all' && <span className="dim">every bot</span>}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="chat-input">
-        <textarea
-          ref={inputRef}
-          className="scroll"
-          rows={1}
-          value={text}
-          placeholder={label}
-          aria-label={label}
-          aria-autocomplete={names.length > 0 ? 'list' : undefined}
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={open ? `${listId}-${choice}` : undefined}
-          onChange={(e) => change(e.target.value, e.target.selectionStart)}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={onKeyDown}
-        />
-        {working && (
-          <button type="button" className="btn secondary" onClick={onStop} title="Stop the bots">
-            <Codicon name="debug-stop" />
-            Stop
-          </button>
+      <div className="chat-column">
+        {open && (
+          <div className="chat-mentions" role="listbox" id={listId} aria-label="Bots">
+            {options.map((name, i) => (
+              <div
+                key={name}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === choice}
+                className={`chat-mention-option ${i === choice ? 'selected' : ''}`}
+                onPointerDown={(e) => {
+                  // Keep the focus in the text box.
+                  e.preventDefault();
+                  pick(name);
+                }}
+              >
+                <Codicon name={name === 'all' ? 'organization' : 'hubot'} />
+                <span>@{name}</span>
+                {name === 'all' && <span className="dim">every bot</span>}
+              </div>
+            ))}
+          </div>
         )}
-        <button
-          type="button"
-          className="btn chat-send"
-          disabled={!text.trim()}
-          title="Send (Enter). Shift+Enter starts a new line."
-          aria-label="Send"
-          onClick={() => {
-            void send();
+        <div
+          className="chat-input"
+          onPointerDown={(e) => {
+            // The whole box takes a click, like one big text field.
+            if ((e.target as Element).closest('button, textarea')) return;
+            e.preventDefault();
             inputRef.current?.focus();
           }}
         >
-          <Codicon name="send" />
-        </button>
+          <textarea
+            ref={inputRef}
+            className="scroll"
+            rows={1}
+            value={text}
+            placeholder={label}
+            aria-label={label}
+            aria-autocomplete={names.length > 0 ? 'list' : undefined}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={open ? `${listId}-${choice}` : undefined}
+            onChange={(e) => change(e.target.value, e.target.selectionStart)}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={onKeyDown}
+          />
+          <div className="chat-input-bar">
+            <div className="chat-targets scroll" role="group" aria-label="Who should answer">
+              {names.length > 0 && (
+                <button
+                  type="button"
+                  className="chat-target"
+                  aria-pressed={everyone}
+                  title="Ask every bot"
+                  onClick={() => toggle('all')}
+                >
+                  <Codicon name="organization" />
+                  All
+                </button>
+              )}
+              {names.length > 0 &&
+                bots.map((b) => {
+                  const asked = everyone || said.some((m) => m.name === b.name);
+                  const byDefault = said.length === 0 && b.name === main;
+                  const busy = workingBotId === b.id;
+                  const next = queued.includes(b.id);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`chat-target ${byDefault ? 'default' : ''}`}
+                      aria-pressed={asked}
+                      title={byDefault ? `${b.name} answers when you pick nobody` : `Ask ${b.name}`}
+                      onClick={() => toggle(b.name)}
+                    >
+                      <BotBadge botId={b.id} name={b.name} />
+                      {b.name}
+                      {(busy || next) && (
+                        <span
+                          className={`status-dot ${busy ? 'working' : 'waiting'}`}
+                          role="img"
+                          aria-label={busy ? 'Writing' : 'Speaks next'}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+            {working && (
+              <button
+                type="button"
+                className="chat-round stop"
+                title="Stop the bots"
+                aria-label="Stop"
+                onClick={onStop}
+              >
+                <i aria-hidden />
+              </button>
+            )}
+            {(!working || text.trim()) && (
+              <button
+                type="button"
+                className="chat-round send"
+                disabled={!text.trim()}
+                title="Send (Enter). Shift+Enter starts a new line."
+                aria-label="Send"
+                onClick={() => {
+                  void send();
+                  inputRef.current?.focus();
+                }}
+              >
+                <Codicon name="arrow-up" />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -9,14 +9,45 @@ export type Span =
   | { kind: 'text'; text: string }
   | { kind: 'code'; text: string }
   | { kind: 'mention'; text: string }
-  | { kind: 'bold'; spans: Span[] };
+  | { kind: 'bold'; spans: Span[] }
+  | { kind: 'italic'; spans: Span[] }
+  | { kind: 'link'; href: string; text: string };
 
 export type Block =
-  { kind: 'paragraph'; spans: Span[] } | { kind: 'code'; lang: string; text: string };
+  | { kind: 'paragraph'; spans: Span[] }
+  | { kind: 'code'; lang: string; text: string }
+  | { kind: 'heading'; level: number; spans: Span[] }
+  | { kind: 'rule' }
+  | { kind: 'quote'; blocks: Block[] }
+  /** `start` is the first number, or `null` for bullets. */
+  | { kind: 'list'; start: number | null; items: Block[][] }
+  | { kind: 'table'; head: Span[][]; rows: Span[][][] };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
+export const FENCE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
 
-/** Split text into paragraphs and fenced code blocks. */
+/** The fenced code block that starts at line `i`, if one does. */
+export function readFence(
+  lines: readonly string[],
+  i: number,
+): { block: Block; next: number } | null {
+  const open = FENCE.exec(lines[i] ?? '');
+  if (!open?.[1]) return null;
+  const fence = open[1];
+  const code: string[] = [];
+  // An unclosed fence runs to the end of the message.
+  for (i++; i < lines.length; i++) {
+    const inner = (lines[i] ?? '').trim();
+    const closes = inner.length >= fence.length && [...inner].every((c) => c === fence.charAt(0));
+    if (closes) break;
+    code.push(lines[i] ?? '');
+  }
+  return {
+    block: { kind: 'code', lang: (open[2] ?? '').trim(), text: code.join('\n') },
+    next: i + 1,
+  };
+}
+
+/** Split text into paragraphs and fenced code blocks, as the user typed it. */
 export function parseMessage(text: string, names: readonly string[]): Block[] {
   const blocks: Block[] = [];
   let plain: string[] = [];
@@ -26,39 +57,55 @@ export function parseMessage(text: string, names: readonly string[]): Block[] {
     plain = [];
   };
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? '';
-    const open = FENCE.exec(line);
-    if (!open?.[1]) {
-      plain.push(line);
-      continue;
+  for (let i = 0; i < lines.length;) {
+    const fence = readFence(lines, i);
+    if (fence) {
+      flush();
+      blocks.push(fence.block);
+      i = fence.next;
+    } else {
+      plain.push(lines[i] ?? '');
+      i++;
     }
-    const fence = open[1];
-    const code: string[] = [];
-    // An unclosed fence runs to the end of the message.
-    for (i++; i < lines.length; i++) {
-      const inner = (lines[i] ?? '').trim();
-      const closes = inner.length >= fence.length && [...inner].every((c) => c === fence.charAt(0));
-      if (closes) break;
-      code.push(lines[i] ?? '');
-    }
-    flush();
-    blocks.push({ kind: 'code', lang: (open[2] ?? '').trim(), text: code.join('\n') });
   }
   flush();
   return blocks;
 }
 
-/** Inline code first (nothing inside it is special), then bold, then mentions. */
+const INLINE = new RegExp(
+  [
+    '`([^`\\n]+)`',
+    '\\*\\*(\\S(?:[^\\n]*?\\S)?)\\*\\*',
+    '(?<![\\w*])\\*(?![\\s*])([^*\\n]+?)(?<!\\s)\\*(?![\\w*])',
+    '\\[([^\\]\\n]+)\\]\\(([^()\\s]+)\\)',
+    '(https?://[^\\s<>"\'`)\\]]+)',
+  ].join('|'),
+  'g',
+);
+
+/**
+ * Inline code first (nothing inside it is special), then bold, italic, links
+ * and mentions. Only web links become links.
+ */
 export function parseSpans(text: string, names: readonly string[]): Span[] {
   const out: Span[] = [];
-  const re = /`([^`\n]+)`|\*\*(\S(?:[^\n]*?\S)?)\*\*/g;
+  const re = new RegExp(INLINE);
   let last = 0;
   for (let m = re.exec(text); m; m = re.exec(text)) {
     out.push(...parseMentions(text.slice(last, m.index), names));
     if (m[1] !== undefined) out.push({ kind: 'code', text: m[1] });
     else if (m[2] !== undefined) out.push({ kind: 'bold', spans: parseSpans(m[2], names) });
-    last = m.index + m[0].length;
+    else if (m[3] !== undefined) out.push({ kind: 'italic', spans: parseSpans(m[3], names) });
+    else if (m[4] !== undefined) {
+      const href = m[5] ?? '';
+      if (/^https?:\/\//.test(href)) out.push({ kind: 'link', href, text: m[4] });
+      else out.push(...parseSpans(m[4], names));
+    } else if (m[6] !== undefined) {
+      const href = m[6].replace(/[.,;:!?*_]+$/, '');
+      out.push({ kind: 'link', href, text: href });
+      re.lastIndex = m.index + href.length;
+    }
+    last = re.lastIndex;
   }
   out.push(...parseMentions(text.slice(last), names));
   return out;
@@ -79,6 +126,7 @@ function parseMentions(text: string, names: readonly string[]): Span[] {
 /** One line of plain text, for the sidebar. */
 export function snippet(text: string): string {
   return text
+    .replace(/^#{1,6}\s+/gm, '')
     .replace(/\*\*|`/g, '')
     .replace(/\s+/g, ' ')
     .trim()

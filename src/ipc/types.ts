@@ -239,6 +239,17 @@ export interface ChatMessage {
   text: string;
   /** RFC 3339 timestamp. */
   at: string;
+  /** What the bot did before it answered. */
+  steps?: BotStep[];
+}
+
+/** One tool a bot used, e.g. `Read` of `src/app.ts`. */
+export interface BotStep {
+  tool: string;
+  /** The file (relative to the chat's folder) or the search. May be empty. */
+  target: string;
+  /** It was refused or did not work. */
+  failed: boolean;
 }
 
 export interface ChatSummary {
@@ -252,6 +263,8 @@ export interface ChatSummary {
   state: ChatState;
   /** The bot writing right now. */
   workingBotId: string | null;
+  /** Bots due to speak next, in order. */
+  queuedBotIds: string[];
   lastMessage: ChatMessage | null;
   /** Messages that are not from the user. Only grows. */
   replyCount: number;
@@ -286,6 +299,7 @@ export const EVENTS = {
   sessionsChanged: 'sessions-changed',
   ptyExit: 'pty-exit',
   chatChanged: 'chat-changed',
+  chatLive: 'chat-live',
   notificationClick: 'notification-click',
   machinesChanged: 'machines-changed',
 } as const;
@@ -298,6 +312,14 @@ export interface SessionStatusEvent {
 /** A chat changed, or (`id: null`) the bots did. */
 export interface ChatChangedEvent {
   id: string | null;
+}
+
+/** All that a bot has written and done so far in the turn it is working on. */
+export interface ChatLiveEvent {
+  id: string;
+  botId: string;
+  text: string;
+  steps: BotStep[];
 }
 
 /** A desktop notification was clicked. `target` is the tab id given to `notify_show`. */

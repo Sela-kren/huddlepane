@@ -1,7 +1,7 @@
 //! [`BotRunner`] for Claude Code: one `claude -p` process per turn.
 //!
-//! The prompt goes in on stdin and the reply comes back as JSON, so the chat
-//! never depends on terminal output. `--restricted` removes the tools that
+//! The prompt goes in on stdin and the reply comes back as JSON lines while it
+//! is written ([`Stream`]), so the chat never depends on terminal output. `--restricted` removes the tools that
 //! run commands, ignores the project's own settings and hooks, and confines
 //! the file tools to the chat's folder; `--tools` leaves only reading and
 //! searching; `--permission-prompts none` denies anything that would ask.
@@ -10,16 +10,16 @@
 //! acceptEdits` approves them, except on the paths Claude Code protects, where
 //! it asks, which here means no. A settings file ([`edit_rules`]) denies more.
 
-use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::chat::{BotRunner, BotTurn, TurnError};
+use super::chat::{BotRunner, BotStep, BotTurn, LiveTurn, TurnError};
 use super::fsutil;
 use super::launch;
 use super::profile::{AgentKind, CONFIG_ENV};
@@ -27,7 +27,11 @@ use super::runner::CommandRunner;
 
 /// Longest a single reply may take.
 const TURN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const POLL: Duration = Duration::from_millis(100);
+/// How often the growing reply is reported.
+const POLL: Duration = Duration::from_millis(60);
+/// Most steps kept of one turn.
+const MAX_STEPS: usize = 60;
+const MAX_TARGET_CHARS: usize = 160;
 
 /// Inherited variables that would tie the bot to another Claude or HuddlePane
 /// session (HuddlePane itself may have been started from one).
@@ -94,7 +98,9 @@ fn claude_args(turn: &BotTurn) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
         "--restricted",
         "--tools",
         if turn.edit {
@@ -198,6 +204,113 @@ fn no_window(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Follows the JSON lines Claude prints during a turn.
+#[derive(Default)]
+struct Stream {
+    live: LiveTurn,
+    /// `live` changed since it was last reported.
+    changed: bool,
+    /// Tool call ids, one per step.
+    ids: Vec<String>,
+    /// The next text starts a new message: it replaces the text so far.
+    fresh: bool,
+    /// The line with the outcome.
+    result: String,
+    /// Lines that are not JSON, such as warnings.
+    other: String,
+}
+
+impl Stream {
+    fn line(&mut self, line: &str, cwd: &Path) {
+        let line = line.trim();
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            if !line.is_empty() && self.other.len() < 4000 {
+                self.other.push_str(line);
+                self.other.push('\n');
+            }
+            return;
+        };
+        match v["type"].as_str().unwrap_or_default() {
+            "result" => self.result = line.to_string(),
+            "stream_event" => self.event(&v["event"]),
+            "assistant" => {
+                for c in blocks(&v) {
+                    if c["type"] == "tool_use" {
+                        self.step(c, cwd);
+                    }
+                }
+            }
+            "user" => {
+                for c in blocks(&v) {
+                    if c["type"] == "tool_result" && c["is_error"] == true {
+                        self.failed(c["tool_use_id"].as_str().unwrap_or_default());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn event(&mut self, e: &Value) {
+        match e["type"].as_str().unwrap_or_default() {
+            "message_start" => self.fresh = true,
+            "content_block_delta" => {
+                let Some(text) = e["delta"]["text"].as_str() else {
+                    return;
+                };
+                if std::mem::take(&mut self.fresh) {
+                    self.live.text.clear();
+                }
+                self.live.text.push_str(text);
+                self.changed = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn step(&mut self, call: &Value, cwd: &Path) {
+        let id = call["id"].as_str().unwrap_or_default();
+        if self.ids.len() >= MAX_STEPS || self.ids.iter().any(|x| x == id) {
+            return;
+        }
+        let input = &call["input"];
+        let target = ["file_path", "pattern", "path"]
+            .iter()
+            .find_map(|k| input[*k].as_str())
+            .unwrap_or_default();
+        let inside = Path::new(target)
+            .strip_prefix(cwd)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| target.to_string());
+        self.ids.push(id.to_string());
+        self.live.steps.push(BotStep {
+            tool: call["name"].as_str().unwrap_or("Tool").to_string(),
+            target: inside.chars().take(MAX_TARGET_CHARS).collect(),
+            failed: false,
+        });
+        self.changed = true;
+    }
+
+    fn failed(&mut self, id: &str) {
+        if let Some(i) = self.ids.iter().position(|x| x == id) {
+            self.live.steps[i].failed = true;
+            self.changed = true;
+        }
+    }
+
+    /// What [`parse_reply`] reads: the outcome last.
+    fn output(&self) -> String {
+        format!("{}{}", self.other, self.result)
+    }
+}
+
+/// The content blocks of a message line.
+fn blocks(line: &Value) -> &[Value] {
+    line["message"]["content"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
 fn read_all(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -207,7 +320,12 @@ fn read_all(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<Str
 }
 
 impl BotRunner for ClaudeBotRunner {
-    fn reply(&self, turn: &BotTurn, cancel: &AtomicBool) -> Result<String, TurnError> {
+    fn reply(
+        &self,
+        turn: &BotTurn,
+        cancel: &AtomicBool,
+        live: &dyn Fn(&LiveTurn),
+    ) -> Result<String, TurnError> {
         let claude = self.runner.which("claude").ok_or_else(|| {
             TurnError::Failed(format!(
                 "\"claude\" was not found on PATH. {}",
@@ -246,7 +364,32 @@ impl BotRunner for ClaudeBotRunner {
                 let _ = stdin.write_all(prompt.as_bytes());
             });
         }
-        let stdout = child.stdout.take().map(read_all);
+        let stream = Arc::new(Mutex::new(Stream::default()));
+        let locked = || stream.lock().unwrap_or_else(PoisonError::into_inner);
+        let stdout = child.stdout.take().map(|out| {
+            let stream = Arc::clone(&stream);
+            let cwd = turn.cwd.clone();
+            std::thread::spawn(move || {
+                let mut out = BufReader::new(out);
+                let mut buf = Vec::new();
+                while matches!(out.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+                    let line = String::from_utf8_lossy(&buf);
+                    stream
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .line(&line, &cwd);
+                    buf.clear();
+                }
+            })
+        });
+        let report = || {
+            let mut s = locked();
+            if std::mem::take(&mut s.changed) {
+                let now = s.live.clone();
+                drop(s);
+                live(&now);
+            }
+        };
         let stderr = child.stderr.take().map(read_all);
 
         let deadline = Instant::now() + TURN_TIMEOUT;
@@ -269,12 +412,16 @@ impl BotRunner for ClaudeBotRunner {
                     "No reply after 10 minutes. Press Continue to try again.".into(),
                 ));
             }
+            report();
             std::thread::sleep(POLL);
         }
-        let text = |h: Option<std::thread::JoinHandle<String>>| {
-            h.and_then(|h| h.join().ok()).unwrap_or_default()
-        };
-        parse_reply(&text(stdout), &text(stderr), &turn.profile.name)
+        if let Some(h) = stdout {
+            let _ = h.join();
+        }
+        report();
+        let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+        let stdout = locked().output();
+        parse_reply(&stdout, &stderr, &turn.profile.name)
     }
 }
 
@@ -305,7 +452,7 @@ mod tests {
     fn bots_are_read_only_by_default() {
         let read_only = |session: &str| {
             format!(
-                "-p --output-format json --restricted --tools Read,Glob,Grep --strict-mcp-config \
+                "-p --output-format stream-json --verbose --include-partial-messages --restricted --tools Read,Glob,Grep --strict-mcp-config \
                  --disable-slash-commands --permission-prompts none \
                  --append-system-prompt-file /tmp/s.txt {session} sid"
             )
@@ -329,7 +476,7 @@ mod tests {
         assert_eq!(
             args.join(" "),
             format!(
-                "-p --output-format json --restricted --tools Read,Glob,Grep,Edit,Write \
+                "-p --output-format stream-json --verbose --include-partial-messages --restricted --tools Read,Glob,Grep,Edit,Write \
                  --strict-mcp-config --disable-slash-commands --permission-prompts none \
                  --permission-mode acceptEdits --settings {rules} \
                  --append-system-prompt-file /tmp/s.txt --session-id sid"
@@ -348,6 +495,55 @@ mod tests {
         }
         // Nothing is allowed here; only `--permission-mode` grants edits.
         assert!(permissions.get("allow").is_none());
+    }
+
+    #[test]
+    fn follows_a_reply() {
+        let cwd = std::env::temp_dir().join("proj");
+        let mut s = Stream::default();
+        let mut feed = |v: Value| {
+            s.line(&v.to_string(), &cwd);
+            std::mem::take(&mut s.changed).then(|| s.live.clone())
+        };
+        let event = |e: Value| json!({"type": "stream_event", "event": e});
+        let say = |t: &str| {
+            event(json!({"type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": t}}))
+        };
+        let start = || event(json!({"type": "message_start"}));
+
+        assert!(feed(json!({"type": "system", "subtype": "init"})).is_none());
+        assert!(feed(start()).is_none());
+        assert_eq!(feed(say("Let me ")).unwrap().text, "Let me ");
+        assert_eq!(feed(say("look.")).unwrap().text, "Let me look.");
+        let file = cwd.join("src").join("a.ts");
+        let call = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Let me look."},
+            {"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": file}},
+        ]}});
+        let step = |failed| BotStep {
+            tool: "Edit".into(),
+            target: Path::new("src").join("a.ts").to_string_lossy().into_owned(),
+            failed,
+        };
+        assert_eq!(feed(call.clone()).unwrap().steps, [step(false)]);
+        assert!(feed(call).is_none(), "a step counts once");
+        let refused = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "is_error": true},
+        ]}});
+        assert_eq!(feed(refused).unwrap().steps, [step(true)]);
+
+        // The text so far stays until the next message has some.
+        assert!(feed(start()).is_none());
+        assert_eq!(feed(say("Done")).unwrap().text, "Done");
+
+        // The outcome comes last, whatever else was printed.
+        s.line(
+            r#"{"type":"result","is_error":false,"result":"Done."}"#,
+            &cwd,
+        );
+        s.line("a warning", &cwd);
+        assert_eq!(parse_reply(&s.output(), "", "work"), Ok("Done.".into()));
     }
 
     #[test]
