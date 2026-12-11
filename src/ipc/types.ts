@@ -97,6 +97,10 @@ export type ErrorCode =
   | 'session_not_found'
   | 'invalid_name'
   | 'host_unavailable'
+  | 'chat_not_found'
+  | 'bot_not_found'
+  | 'chat_busy'
+  | 'bot_in_use'
   | 'io'
   | 'internal';
 
@@ -127,16 +131,91 @@ export interface CreateSessionArgs {
   worktree: boolean;
 }
 
+// ---- chats -----------------------------------------------------------------
+
+/** A chat bot: a name and a role that runs with one Claude account. */
+export interface Bot {
+  id: string;
+  /** Unique, no spaces, so it can be @mentioned. */
+  name: string;
+  /** What the bot does. May be empty. */
+  role: string;
+  /** Account (profile) name. */
+  profile: string;
+}
+
+/** `direct`: one or two bots, two take turns. `group`: bots answer when mentioned. */
+export type ChatKind = 'direct' | 'group';
+
+/** `paused`: bots are due to speak but wait for the user. */
+export type ChatState = 'idle' | 'working' | 'paused';
+
+export type ChatMessageKind = 'user' | 'bot' | 'notice' | 'error';
+
+export interface ChatMessage {
+  id: string;
+  kind: ChatMessageKind;
+  /** The bot that wrote it, or that failed. */
+  botId: string | null;
+  /** Author name when it was written. */
+  name: string;
+  text: string;
+  /** RFC 3339 timestamp. */
+  at: string;
+}
+
+export interface ChatSummary {
+  id: string;
+  kind: ChatKind;
+  name: string;
+  /** Folder the bots may read, `null` = just talk. */
+  cwd: string | null;
+  /** In order; the first is the main bot of a group. */
+  botIds: string[];
+  state: ChatState;
+  /** The bot writing right now. */
+  workingBotId: string | null;
+  lastMessage: ChatMessage | null;
+  createdAt: string;
+}
+
+export interface ChatDetail extends ChatSummary {
+  messages: ChatMessage[];
+}
+
+/** Arguments of `bot_save`. */
+export interface SaveBotArgs {
+  /** Omit to create a bot. */
+  id?: string;
+  name: string;
+  role: string;
+  profile: string;
+}
+
+/** Arguments of `chat_create`. */
+export interface CreateChatArgs {
+  kind: ChatKind;
+  name?: string;
+  cwd?: string;
+  botIds: string[];
+}
+
 /** Event names emitted by the backend. */
 export const EVENTS = {
   sessionStatus: 'session-status',
   sessionsChanged: 'sessions-changed',
   ptyExit: 'pty-exit',
+  chatChanged: 'chat-changed',
 } as const;
 
 export interface SessionStatusEvent {
   id: string;
   status: SessionStatus;
+}
+
+/** A chat changed, or (`id: null`) the bots did. */
+export interface ChatChangedEvent {
+  id: string | null;
 }
 
 export interface PtyExitEvent {

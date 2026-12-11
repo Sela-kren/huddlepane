@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import type { EnvInfo, Profile } from '../ipc/types';
+import type { Bot, ChatKind, ChatSummary, EnvInfo, Profile } from '../ipc/types';
 
 export interface MenuItem {
   id: string;
@@ -27,7 +27,25 @@ export interface NewSessionPreset {
   cwd?: string;
 }
 
+/** What was typed in the New Chat dialog, kept while a bot is made from it. */
+export interface ChatDraft {
+  kind: ChatKind;
+  name: string;
+  cwd: string;
+  botIds: string[];
+}
+
+export interface ChatDialogState {
+  kind: 'chat';
+  /** Set when editing. */
+  chat?: ChatSummary;
+  draft?: ChatDraft;
+}
+
 export type DialogState =
+  | ChatDialogState
+  /** `returnTo`: the chat dialog to go back to, with the new bot picked. */
+  | { kind: 'bot'; bot?: Bot; returnTo?: ChatDialogState }
   | { kind: 'newSession'; preset?: NewSessionPreset }
   | { kind: 'addAccount' }
   | { kind: 'accountAdded'; profile: Profile }

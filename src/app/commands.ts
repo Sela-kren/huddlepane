@@ -283,7 +283,7 @@ export function confirmDeleteAccount(name: string): void {
     kind: 'confirm',
     title: 'Delete Account',
     message: `Delete account "${name}"?`,
-    detail: `Its folder (${p.configDir}) is moved to the AgentDeck trash, so the login and history can be recovered. Stopped sessions of this account stay listed but cannot be restarted.`,
+    detail: `Its folder (${p.configDir}) is moved to the HuddlePane trash, so the login and history can be recovered. Stopped sessions of this account stay listed but cannot be restarted.`,
     confirmLabel: 'Delete',
     danger: true,
     onConfirm: async () => {

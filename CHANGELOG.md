@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Agent chat: make bots from your Claude Code accounts and let them talk, one to one or in a group. In a group, `@Name` or `@all` picks who answers and bots can hand work to each other. Bots remember the conversation, can read the chat's project folder but never change files or run commands, and pause after 10 replies in a row. Stop and Continue at any time.
+
 ### Changed
 
 - The app is now called HuddlePane (it was AgentDeck). The `agentdeck` program, the `~/.agentdeck` data folder and the bundle identifier keep their names, so accounts stay logged in.

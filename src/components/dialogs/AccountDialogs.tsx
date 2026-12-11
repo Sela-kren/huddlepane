@@ -164,8 +164,8 @@ export function AddAccountDialog() {
       <div className="note" style={{ fontSize: 12 }}>
         <Codicon name="lock" />
         <div>
-          AgentDeck creates a folder for this account and points the agent at it. The agent stores
-          its login there; AgentDeck never reads, copies or uploads it.
+          HuddlePane creates a folder for this account and points the agent at it. The agent stores
+          its login there; HuddlePane never reads, copies or uploads it.
         </div>
       </div>
     </Modal>
@@ -225,10 +225,10 @@ export function AccountAddedDialog({ profile }: { profile: Profile }) {
           {login ? (
             <>
               {' '}
-              (AgentDeck sets <code>{login.env}</code> to it)
+              (HuddlePane sets <code>{login.env}</code> to it)
             </>
           ) : null}
-          . AgentDeck never reads them.
+          . HuddlePane never reads them.
         </div>
       </div>
     </Modal>

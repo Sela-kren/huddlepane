@@ -8,6 +8,7 @@
 //! - command names are snake_case, JS args are camelCase (Tauri converts
 //!   `new_name` <-> `newName` automatically).
 
+pub mod chat;
 pub mod layout;
 pub mod profile;
 pub mod pty;

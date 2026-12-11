@@ -5,12 +5,14 @@
 import {
   envCheck,
   layoutLoad,
+  onChatChanged,
   onSessionStatus,
   onSessionsChanged,
   type UnlistenFn,
 } from '../ipc/api';
 import type { SessionStatusEvent } from '../ipc/types';
-import { sessionIdsInTree } from '../panes/tree';
+import { chatTabId, sessionIdsInTree } from '../panes/tree';
+import { useChatsStore } from '../stores/chats';
 import { flushLayoutSave, startLayoutAutosave, useLayoutStore } from '../stores/layout';
 import { useProfilesStore } from '../stores/profiles';
 import { getSession, useSessionsStore } from '../stores/sessions';
@@ -33,6 +35,14 @@ function notifyWaiting(e: SessionStatusEvent): void {
     actions: [{ label: 'Show', run: () => openSessionTab(e.id) }],
     timeout: 12000,
   });
+}
+
+/** Ids that may have a tab: every session and every chat. */
+function liveTabIds(): Set<string> {
+  return new Set([
+    ...useSessionsStore.getState().sessions.map((s) => s.id),
+    ...useChatsStore.getState().chats.map((c) => chatTabId(c.id)),
+  ]);
 }
 
 export async function bootstrap(): Promise<() => void> {
@@ -82,9 +92,22 @@ export async function bootstrap(): Promise<() => void> {
         .refresh()
         .catch((err: unknown) => console.warn('sessions_list failed', err));
     }),
+    onChatChanged((e) => {
+      const chats = useChatsStore.getState();
+      const failed = (err: unknown) => console.warn('reloading chats failed', err);
+      chats.refresh().catch(failed);
+      // Messages are only loaded for chats that have been opened.
+      if (e.id && chats.details[e.id]) chats.loadDetail(e.id).catch(failed);
+    }),
   );
 
-  const [, sessions] = await Promise.all([
+  await Promise.all([
+    useChatsStore
+      .getState()
+      .refresh()
+      .catch((err: unknown) => {
+        reportError(err, 'Could not load chats');
+      }),
     useProfilesStore
       .getState()
       .refresh()
@@ -96,7 +119,6 @@ export async function bootstrap(): Promise<() => void> {
       .refresh()
       .catch((err: unknown) => {
         reportError(err, 'Could not load sessions');
-        return [];
       }),
   ]);
 
@@ -106,14 +128,18 @@ export async function bootstrap(): Promise<() => void> {
   } catch (err) {
     console.warn('layout_load failed', err);
   }
-  useLayoutStore.getState().restore(blob, new Set(sessions.map((s) => s.id)));
+  useLayoutStore.getState().restore(blob, liveTabIds());
 
-  // Keep the layout consistent with the session list.
+  // Keep the layout consistent with the chat and session lists.
+  cleanups.push(
+    useChatsStore.subscribe((st, prev) => {
+      if (st.chats !== prev.chats && st.loaded) useLayoutStore.getState().prune(liveTabIds());
+    }),
+  );
   cleanups.push(
     useSessionsStore.subscribe((st, prev) => {
       if (st.sessions === prev.sessions || !st.loaded) return;
-      const live = new Set(st.sessions.map((s) => s.id));
-      useLayoutStore.getState().prune(live);
+      useLayoutStore.getState().prune(liveTabIds());
       for (const s of st.sessions) {
         const old = prev.sessions.find((p) => p.id === s.id);
         if (

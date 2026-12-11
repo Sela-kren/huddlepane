@@ -5,7 +5,7 @@
 //! AGENTDECK_HOME=<dir> cargo run --example hostctl -- <agentdeck exe> <command> ...
 //!   ensure                          start the host detached if needed, print host.json
 //!   create <name> <program> [args]  create a session (cwd = current dir)
-//!   list                            list sessions (with cwd and the env AgentDeck set)
+//!   list                            list sessions (with cwd and the env HuddlePane set)
 //!   attach <name> <secs> [input]    attach, send input (\r appended), print output
 //!   kill <name>                     kill a session
 //!   shutdown [force]                ask the host to exit

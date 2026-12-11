@@ -14,7 +14,20 @@ export type Edge = 'left' | 'right' | 'top' | 'bottom';
 export type FocusDirection = 'left' | 'right' | 'up' | 'down';
 
 export interface Tab {
+  /** A session id, or a chat tab id (see `chatTabId`). */
   sessionId: string;
+}
+
+const CHAT_PREFIX = 'chat:';
+
+/** Tab id of a chat. Session ids are UUIDs, so the two never clash. */
+export function chatTabId(chatId: string): string {
+  return CHAT_PREFIX + chatId;
+}
+
+/** The chat shown by a tab, or null when the tab is a session. */
+export function chatIdOfTab(tabId: string): string | null {
+  return tabId.startsWith(CHAT_PREFIX) ? tabId.slice(CHAT_PREFIX.length) : null;
 }
 
 export interface GroupNode {
@@ -427,10 +440,11 @@ export function neighborGroup(
 
 // ---- persistence -------------------------------------------------------------
 
-export type SidebarView = 'sessions' | 'accounts' | 'explorer' | 'tasks' | 'settings';
+export type SidebarView = 'sessions' | 'chat' | 'accounts' | 'explorer' | 'tasks' | 'settings';
 
 export const SIDEBAR_VIEWS: readonly SidebarView[] = [
   'sessions',
+  'chat',
   'accounts',
   'explorer',
   'tasks',

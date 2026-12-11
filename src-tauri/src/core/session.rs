@@ -25,6 +25,9 @@ pub mod events {
     pub const SESSIONS_CHANGED: &str = "sessions-changed";
     /// Payload: [`super::PtyExitEvent`].
     pub const PTY_EXIT: &str = "pty-exit";
+    /// Payload: `{ "id": string | null }`: the chat that changed, or `null` when
+    /// the list of bots did.
+    pub const CHAT_CHANGED: &str = "chat-changed";
 }
 
 /// Coarse agent state, driven by `agentdeck hook` status files.
@@ -102,11 +105,11 @@ pub struct PtyExitEvent {
     pub attach_id: String,
 }
 
-/// Prefix of every backend session AgentDeck creates (tmux and native).
+/// Prefix of every backend session HuddlePane creates (tmux and native).
 /// Discovery in `sessions_list` only adopts sessions with this prefix.
 pub const BACKEND_NAME_PREFIX: &str = "agentdeck-";
 
-/// Env vars AgentDeck sets in every session, used to re-adopt sessions that
+/// Env vars HuddlePane sets in every session, used to re-adopt sessions that
 /// are missing from `sessions.json`.
 pub const ENV_SESSION_ID: &str = "AGENTDECK_SESSION";
 pub const ENV_PROFILE: &str = "AGENTDECK_PROFILE";
@@ -327,7 +330,7 @@ impl SessionRegistry {
 pub struct Reconciled {
     /// Stored sessions with their liveness applied.
     pub sessions: Vec<Session>,
-    /// Backend sessions (with the AgentDeck prefix) that no stored session
+    /// Backend sessions (with the HuddlePane prefix) that no stored session
     /// knows about: candidates for re-adoption.
     pub unknown: Vec<BackendSession>,
     /// Whether any stored session changed (status moved to/from stopped).
@@ -340,7 +343,7 @@ pub struct Reconciled {
 ///   `stopped`.
 /// - A stored `stopped` session reported alive becomes `idle` (it was
 ///   started elsewhere, or the backend came back).
-/// - Live sessions with the AgentDeck prefix that no stored session maps to
+/// - Live sessions with the HuddlePane prefix that no stored session maps to
 ///   are returned in `unknown`.
 ///
 /// Sessions of other backends are passed through untouched.

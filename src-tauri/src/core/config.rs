@@ -1,6 +1,6 @@
 //! On-disk locations and user settings.
 //!
-//! Everything AgentDeck owns lives under one data root, `~/.agentdeck/`
+//! Everything HuddlePane owns lives under one data root, `~/.agentdeck/`
 //! (overridable with the `AGENTDECK_HOME` env var, used by tests):
 //!
 //! ```text
@@ -96,6 +96,25 @@ impl AppPaths {
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join("logs")
     }
+    pub fn chats_dir(&self) -> PathBuf {
+        self.root.join("chats")
+    }
+    pub fn bots_file(&self) -> PathBuf {
+        self.chats_dir().join("bots.json")
+    }
+    pub fn chat_file(&self, chat_id: &str) -> PathBuf {
+        self.chats_dir().join(format!("{chat_id}.json"))
+    }
+    /// Where the bots of a chat without a project folder run.
+    pub fn chat_room_dir(&self, chat_id: &str) -> PathBuf {
+        self.chats_dir().join("rooms").join(chat_id)
+    }
+    /// The instructions of one bot in one chat.
+    pub fn chat_prompt_file(&self, chat_id: &str, bot_id: &str) -> PathBuf {
+        self.chats_dir()
+            .join("prompts")
+            .join(format!("{chat_id}-{bot_id}.txt"))
+    }
 
     /// Create the root and the standard subdirectories if missing.
     pub fn ensure(&self) -> AppResult<()> {
@@ -104,6 +123,7 @@ impl AppPaths {
             self.profiles_dir(),
             self.status_dir(),
             self.logs_dir(),
+            self.chats_dir(),
         ] {
             std::fs::create_dir_all(&dir)?;
         }

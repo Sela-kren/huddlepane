@@ -79,7 +79,7 @@ export function AccountsView() {
           <div className="note" style={{ fontSize: 12 }}>
             <Codicon name="lock" />
             <div>
-              Each account has its own folder. The agent keeps its login there, and AgentDeck never
+              Each account has its own folder. The agent keeps its login there, and HuddlePane never
               reads, copies or uploads those credentials.
             </div>
           </div>

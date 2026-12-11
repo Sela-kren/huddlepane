@@ -129,7 +129,9 @@ export function SessionsView() {
   };
 
   const selectedKey = activeId ? `s:${activeId}` : null;
-  const tabStopKey = focusKey ?? selectedKey ?? rows[0]?.key ?? null;
+  // The active tab may be a chat, and rows come and go: fall back to the first row.
+  const tabStopKey =
+    [focusKey, selectedKey].find((k) => k && rows.some((r) => r.key === k)) ?? rows[0]?.key;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>, row: Row, index: number) => {
     const move = (delta: number) => {

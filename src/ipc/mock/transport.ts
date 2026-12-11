@@ -14,7 +14,7 @@ export function createMockTransport(options?: MockOptions): Transport {
     options ?? { persist: inBrowser, latency: inBrowser ? 40 : 0, activity: inBrowser },
   );
   if (inBrowser) {
-    console.info('[AgentDeck] Running with the in-browser mock backend.');
+    console.info('[HuddlePane] Running with the in-browser mock backend.');
   }
   return {
     invoke: async <T>(cmd: string, args?: Record<string, unknown>) =>

@@ -1,10 +1,11 @@
 /** Context menu definitions shared by the sidebar, tabs and terminals. */
 import { shortcutFor } from '../palette/keys';
-import { findGroup } from '../panes/tree';
+import { chatIdOfTab, findGroup } from '../panes/tree';
 import { useLayoutStore } from '../stores/layout';
 import { getSession } from '../stores/sessions';
 import { useUiStore, type MenuEntry } from '../stores/ui';
 import { terminals } from '../terminal/registry';
+import { chatMenuItems } from './chatCommands';
 import {
   closeSessionTab,
   confirmRemoveSession,
@@ -74,7 +75,8 @@ export function openSessionMenu(
 
 export function tabMenuItems(groupId: string, sessionId: string): MenuEntry[] {
   const layout = useLayoutStore.getState();
-  const s = getSession(sessionId);
+  const chatId = chatIdOfTab(sessionId);
+  const own = chatId ? chatMenuItems(chatId) : sessionMenuItems(sessionId);
   return [
     {
       id: 'close',
@@ -113,8 +115,8 @@ export function tabMenuItems(groupId: string, sessionId: string): MenuEntry[] {
       disabled: layout.root.kind !== 'split' && !layout.maximizedGroupId,
       run: () => useLayoutStore.getState().toggleMaximize(groupId),
     },
-    'separator',
-    ...(s ? sessionMenuItems(sessionId).filter((e) => e === 'separator' || e.id !== 'open') : []),
+    ...(own.length ? (['separator'] as const) : []),
+    ...own.filter((e) => e === 'separator' || e.id !== 'open'),
   ];
 }
 

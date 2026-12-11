@@ -1,4 +1,4 @@
-//! AgentDeck: Tauri shell around the Tauri-free [`core`].
+//! HuddlePane: Tauri shell around the Tauri-free [`core`].
 //!
 //! Entry points (dispatched by `main.rs` before Tauri starts):
 //! - [`run`]: the GUI.
@@ -35,6 +35,13 @@ impl EventSink for TauriEvents {
     fn pty_exit(&self, event: &PtyExitEvent) {
         if let Err(err) = self.0.emit(events::PTY_EXIT, event) {
             tracing::warn!("emit {} failed: {err}", events::PTY_EXIT);
+        }
+    }
+
+    fn chat_changed(&self, id: Option<&str>) {
+        let payload = serde_json::json!({ "id": id });
+        if let Err(err) = self.0.emit(events::CHAT_CHANGED, payload) {
+            tracing::warn!("emit {} failed: {err}", events::CHAT_CHANGED);
         }
     }
 }
@@ -146,14 +153,26 @@ pub fn run() {
             commands::system::open_folder,
             commands::system::open_url,
             commands::system::pick_folder,
+            commands::chat::bots_list,
+            commands::chat::bot_save,
+            commands::chat::bot_delete,
+            commands::chat::chats_list,
+            commands::chat::chat_get,
+            commands::chat::chat_create,
+            commands::chat::chat_update,
+            commands::chat::chat_delete,
+            commands::chat::chat_send,
+            commands::chat::chat_stop,
+            commands::chat::chat_continue,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building AgentDeck");
+        .expect("error while building HuddlePane");
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event
             && let Some(core) = tauri::Manager::try_state::<Core>(handle)
         {
             core.detach_all();
+            core.chats().stop_all();
             core.stop_background();
         }
     });

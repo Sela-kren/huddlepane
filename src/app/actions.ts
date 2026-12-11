@@ -2,6 +2,7 @@
  * Registers every built-in action with the registry. Ids match
  * `palette/keybindings.ts` so shortcuts resolve automatically.
  */
+import { useChatsStore } from '../stores/chats';
 import { agentLabel, useProfilesStore } from '../stores/profiles';
 import { useLayoutStore } from '../stores/layout';
 import { useSessionsStore } from '../stores/sessions';
@@ -9,6 +10,7 @@ import { useUiStore } from '../stores/ui';
 import { terminals } from '../terminal/registry';
 import { registry, type Action } from '../palette/registry';
 import { useSettingsStore } from '../stores/settings';
+import { newBotDialog, newChatDialog, openChatTab } from './chatCommands';
 import {
   activeSession,
   activeSessionId,
@@ -28,7 +30,7 @@ import {
   toggleTheme,
 } from './commands';
 
-const hasActive = () => activeSessionId() !== undefined;
+const hasActive = () => activeSession() !== undefined;
 const hasTabs = () => (focusedGroup()?.tabs.length ?? 0) > 0;
 const isMulti = () => {
   const root = useLayoutStore.getState().root;
@@ -122,6 +124,21 @@ export function registerActions(): () => void {
           reportError(err, 'Could not refresh sessions');
         }
       },
+    },
+    // Chat
+    {
+      id: 'chat.new',
+      title: 'New Chat...',
+      category: 'Chat',
+      icon: 'comment-discussion',
+      run: () => newChatDialog(),
+    },
+    {
+      id: 'bot.new',
+      title: 'New Bot...',
+      category: 'Chat',
+      icon: 'hubot',
+      run: () => newBotDialog(),
     },
     // Accounts
     {
@@ -251,6 +268,13 @@ export function registerActions(): () => void {
       run: () => layout().selectView('sessions', { forceShow: true }),
     },
     {
+      id: 'view.chat',
+      title: 'Show Chats',
+      category: 'View',
+      icon: 'comment-discussion',
+      run: () => layout().selectView('chat', { forceShow: true }),
+    },
+    {
       id: 'view.accounts',
       title: 'Show Accounts',
       category: 'View',
@@ -328,6 +352,15 @@ export function registerActions(): () => void {
   const disposers = actions.map((a) => registry.register(a));
 
   disposers.push(
+    registry.registerProvider(() =>
+      useChatsStore.getState().chats.map((c): Action => ({
+        id: `chat.open:${c.id}`,
+        title: `Open Chat: ${c.name}`,
+        category: 'Chat',
+        icon: c.kind === 'group' ? 'organization' : 'comment',
+        run: () => openChatTab(c.id),
+      })),
+    ),
     registry.registerProvider(() =>
       useSessionsStore.getState().sessions.map((s): Action => ({
         id: `session.open:${s.id}`,

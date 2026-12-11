@@ -134,6 +134,19 @@ impl SessionBackend for FakeBackend {
     }
 }
 
+/// Chat bots are covered by `chat_tests.rs`.
+struct NoBots;
+
+impl chat::BotRunner for NoBots {
+    fn reply(
+        &self,
+        _turn: &chat::BotTurn,
+        _cancel: &AtomicBool,
+    ) -> Result<String, chat::TurnError> {
+        Err(chat::TurnError::Failed("no bots here".into()))
+    }
+}
+
 #[derive(Default)]
 struct RecordingEvents {
     statuses: Mutex<Vec<SessionStatusEvent>>,
@@ -184,10 +197,11 @@ fn fixture_opts(output: &[u8], hold_open: bool) -> Fixture {
             tmux: None,
             tmux_ctl: None,
             exe: Some(PathBuf::from(if cfg!(windows) {
-                r"C:\Apps\AgentDeck\agentdeck.exe"
+                r"C:\Apps\HuddlePane\agentdeck.exe"
             } else {
                 "/opt/agentdeck/agentdeck"
             })),
+            bots: Arc::new(NoBots),
         },
         Arc::clone(&events) as Arc<dyn EventSink>,
     )

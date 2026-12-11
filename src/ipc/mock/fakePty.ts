@@ -242,7 +242,7 @@ export class FakePty {
       const { agent, profile } = this.kind;
       this.emit(
         `\n ${a.orange('✻')} ${a.bold('Mock agent')} ${a.dim(`(${agent}, account ${profile})`)}\n` +
-          `   ${a.dim('This is the AgentDeck development mock. Type a prompt and press Enter.')}\n` +
+          `   ${a.dim('This is the HuddlePane development mock. Type a prompt and press Enter.')}\n` +
           `   ${a.dim(`cwd: ${this.cwd}`)}\n\n`,
       );
       if (status === 'working') {
@@ -263,7 +263,7 @@ export class FakePty {
       }
     } else {
       this.emit(
-        `PowerShell 7.5.0 ${a.dim('(AgentDeck development mock)')}\n` +
+        `PowerShell 7.5.0 ${a.dim('(HuddlePane development mock)')}\n` +
           `${a.dim('Type "help" to list the fake commands.')}\n\n`,
       );
       this.prompt();

@@ -58,17 +58,20 @@ function textOn(color: string): string {
 export function AccountBadge({
   profile,
   name,
+  color: ownColor,
   size,
   children,
 }: {
   profile?: Profile;
   /** Fallback name when the profile no longer exists. */
   name?: string;
+  /** Overrides the profile's colour (chat bots). */
+  color?: string;
   size?: 'lg';
   children?: ReactNode;
 }) {
   const label = profile?.name ?? name ?? '?';
-  const color = profile?.color ?? '#808080';
+  const color = ownColor ?? profile?.color ?? '#808080';
   return (
     <span
       className={`acct-badge ${size ?? ''}`}

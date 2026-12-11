@@ -16,11 +16,17 @@ import {
   isAppError,
   type AgentKind,
   type AppError,
+  type Bot,
+  type ChatChangedEvent,
+  type ChatDetail,
+  type ChatSummary,
+  type CreateChatArgs,
   type CreateSessionArgs,
   type EnvInfo,
   type GitInfo,
   type Profile,
   type PtyExitEvent,
+  type SaveBotArgs,
   type Session,
   type SessionStatusEvent,
   type Settings,
@@ -99,6 +105,10 @@ const KNOWN_CODES = new Set<string>([
   'session_not_found',
   'invalid_name',
   'host_unavailable',
+  'chat_not_found',
+  'bot_not_found',
+  'chat_busy',
+  'bot_in_use',
   'io',
   'internal',
 ]);
@@ -186,6 +196,46 @@ export const ptyResize = (attachId: string, cols: number, rows: number) =>
 
 export const ptyDetach = (attachId: string) => callVoid('pty_detach', { attachId });
 
+// ---- chats -----------------------------------------------------------------
+
+export const botsList = () => call<Bot[]>('bots_list');
+
+export const botSave = (args: SaveBotArgs) =>
+  call<Bot>('bot_save', {
+    id: args.id ?? null,
+    name: args.name,
+    role: args.role,
+    profile: args.profile,
+  });
+
+export const botDelete = (id: string) => callVoid('bot_delete', { id });
+
+export const chatsList = () => call<ChatSummary[]>('chats_list');
+
+export const chatGet = (id: string) => call<ChatDetail>('chat_get', { id });
+
+export const chatCreate = (args: CreateChatArgs) =>
+  call<ChatDetail>('chat_create', {
+    kind: args.kind,
+    name: args.name ?? null,
+    cwd: args.cwd ?? null,
+    botIds: args.botIds,
+  });
+
+export const chatUpdate = (id: string, name: string, botIds: string[]) =>
+  call<ChatDetail>('chat_update', { id, name, botIds });
+
+export const chatDelete = (id: string) => callVoid('chat_delete', { id });
+
+/** Post a message; the bots answer in the background. */
+export const chatSend = (id: string, text: string) => call<ChatDetail>('chat_send', { id, text });
+
+/** Stop the bot that is writing and pause the chat. */
+export const chatStop = (id: string) => callVoid('chat_stop', { id });
+
+/** Let a paused chat go on, or retry after an error. */
+export const chatContinue = (id: string) => callVoid('chat_continue', { id });
+
 // ---- layout & settings -----------------------------------------------------
 
 /** Opaque layout blob previously saved, or `null`. */
@@ -223,6 +273,9 @@ export const onSessionStatus = (cb: (e: SessionStatusEvent) => void): Promise<Un
 
 export const onSessionsChanged = (cb: () => void): Promise<UnlistenFn> =>
   on<null>(EVENTS.sessionsChanged, () => cb());
+
+export const onChatChanged = (cb: (e: ChatChangedEvent) => void): Promise<UnlistenFn> =>
+  on<ChatChangedEvent>(EVENTS.chatChanged, cb);
 
 export const onPtyExit = (cb: (e: PtyExitEvent) => void): Promise<UnlistenFn> =>
   on<PtyExitEvent>(EVENTS.ptyExit, cb);

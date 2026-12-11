@@ -231,6 +231,10 @@ Every command rejects with this shape. `message` is a friendly, actionable sente
 | `session_not_found`  | no session with that id, or the attachment is gone   |
 | `invalid_name`       | name fails validation                                |
 | `host_unavailable`   | the native host could not be started or reached      |
+| `chat_not_found`     | no chat with that id                                 |
+| `bot_not_found`      | no bot with that id                                  |
+| `chat_busy`          | a bot is writing in the chat                         |
+| `bot_in_use`         | bot delete refused while it is in a chat             |
 | `io`                 | filesystem or process failure                        |
 | `internal`           | anything else                                        |
 
@@ -265,6 +269,17 @@ Command names are snake_case; arguments are passed as a camelCase object (Tauri 
 | `open_folder`     | `{ path }`                                                | `void`              |
 | `open_url`        | `{ url }`                                                 | `void`              |
 | `pick_folder`     | none                                                      | `string \| null`    |
+| `bots_list`       | none                                                      | `Bot[]`             |
+| `bot_save`        | `{ id?, name, role, profile }`                            | `Bot`               |
+| `bot_delete`      | `{ id }`                                                  | `void`              |
+| `chats_list`      | none                                                      | `ChatSummary[]`     |
+| `chat_get`        | `{ id }`                                                  | `ChatDetail`        |
+| `chat_create`     | `{ kind, name?, cwd?, botIds }`                           | `ChatDetail`        |
+| `chat_update`     | `{ id, name, botIds }`                                    | `ChatDetail`        |
+| `chat_delete`     | `{ id }`                                                  | `void`              |
+| `chat_send`       | `{ id, text }`                                            | `ChatDetail`        |
+| `chat_stop`       | `{ id }`                                                  | `void`              |
+| `chat_continue`   | `{ id }`                                                  | `void`              |
 
 Semantics:
 
@@ -289,10 +304,22 @@ Emitted globally by the backend (`AppHandle::emit`):
 | `session-status`   | `{ id: string, status: SessionStatus }` | a status file changed or a process exited |
 | `sessions-changed` | none                                    | any session was added, removed or renamed |
 | `pty-exit`         | `{ attachId: string }`                  | an attachment's stream ended by itself    |
+| `chat-changed`     | `{ id: string \| null }`                | a chat changed, or (`null`) the bot list  |
 
 On `sessions-changed` the frontend calls `sessions_list` again.
 
 `pty-exit` fires only when the stream ended on its own: the session's process exited (the native host sends the exit notice first), the backend connection was lost, or the webview stopped receiving. It never fires for `pty_detach` or a window close, so the frontend can treat it as "this terminal is no longer live" and refresh the session list to learn whether the process is gone.
+
+## 6.1 Agent chat
+
+A bot is a name, a role and a Claude profile. A chat is `direct` (one or two bots) or a `group`. The types are in `core/chat.rs` and `src/ipc/types.ts`.
+
+- Engine (`core/chat.rs`): one worker thread per active chat takes one bot turn at a time from the chat's `pending` queue. In a direct chat two bots alternate until one ends its message with `[END]`. In a group the bots @mentioned in a message go into the queue; a user message without a mention goes to the first bot.
+- A chat pauses after 10 bot replies without a user message, on `chat_stop`, on an error and after an app restart. `chat_continue` resumes it, starting with the bot that was interrupted. A user message to a paused chat drops the queue and starts over.
+- A turn (`core/chat_claude.rs`) is one `claude -p` process: prompt on stdin, JSON on stdout, `CLAUDE_CONFIG_DIR` of the bot's profile. Each bot keeps its own Claude conversation per chat (`--session-id`, then `--resume`) and receives only the messages it has not seen. Editing a chat or a bot starts new conversations with the history replayed.
+- Bots are read-only: `--restricted --tools Read,Glob,Grep --permission-prompts none --strict-mcp-config`. They run in the chat's folder, or in an empty `chats/rooms/<id>/`.
+- Files: `chats/bots.json`, `chats/<id>.json` (messages and queue), `chats/prompts/` (each bot's instructions). Deleting a chat moves its file to `trash/`.
+- In the frontend a chat is a workspace tab whose id is `chat:<chat id>`.
 
 ## 7. PTY streaming flow
 

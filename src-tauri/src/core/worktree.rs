@@ -162,7 +162,7 @@ pub fn create_worktree(
     ))
 }
 
-// Worktrees are never removed by AgentDeck: `session_remove` keeps the
+// Worktrees are never removed by HuddlePane: `session_remove` keeps the
 // checkout (it may contain uncommitted work) and logs its path.
 
 #[cfg(test)]

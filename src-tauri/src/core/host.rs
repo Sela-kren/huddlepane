@@ -127,7 +127,7 @@ pub struct HostSessionInfo {
     /// Unix time the host spawned it.
     pub created: i64,
     pub exit_code: Option<i32>,
-    /// The spawn request (cwd and AgentDeck env vars), used to re-adopt a
+    /// The spawn request (cwd and HuddlePane env vars), used to re-adopt a
     /// session that is missing from `sessions.json`.
     #[serde(default)]
     pub spec: Option<HostSpawn>,
@@ -916,7 +916,7 @@ fn handle_conn(state: Arc<HostState>, stream: TcpStream) -> io::Result<()> {
                     &err_msg(
                         None,
                         AppError::host_unavailable(format!(
-                            "The running session host speaks protocol {PROTOCOL_VERSION}, this app speaks {protocol}. Stop all sessions and restart AgentDeck."
+                            "The running session host speaks protocol {PROTOCOL_VERSION}, this app speaks {protocol}. Stop all sessions and restart HuddlePane."
                         )),
                     ),
                 )?;

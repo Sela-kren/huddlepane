@@ -48,7 +48,7 @@ pub struct NativeHostBackend {
 
 fn unavailable(detail: impl std::fmt::Display) -> AppError {
     AppError::host_unavailable(format!(
-        "Could not reach the AgentDeck session host ({detail}). Try again; if it keeps failing, restart AgentDeck."
+        "Could not reach the HuddlePane session host ({detail}). Try again; if it keeps failing, restart HuddlePane."
     ))
 }
 
@@ -128,12 +128,12 @@ impl NativeHostBackend {
         }
         let HostLauncher::Exe(exe) = &self.launcher else {
             return Err(AppError::host_unavailable(
-                "The AgentDeck session host is not running.",
+                "The HuddlePane session host is not running.",
             ));
         };
         tracing::info!("starting session host: {} --host", exe.display());
         spawn_detached_host(exe, &self.paths).map_err(|e| {
-            AppError::host_unavailable(format!("Could not start the AgentDeck session host: {e}."))
+            AppError::host_unavailable(format!("Could not start the HuddlePane session host: {e}."))
         })?;
         let deadline = Instant::now() + START_TIMEOUT;
         while Instant::now() < deadline {
@@ -143,7 +143,7 @@ impl NativeHostBackend {
             }
         }
         Err(AppError::host_unavailable(format!(
-            "The AgentDeck session host did not start within {} seconds. See {} for details.",
+            "The HuddlePane session host did not start within {} seconds. See {} for details.",
             START_TIMEOUT.as_secs(),
             self.paths.logs_dir().join("host.log").display()
         )))
@@ -193,8 +193,9 @@ impl NativeHostBackend {
     /// Make sure a host is running (starting one if allowed) and return its
     /// discovery info.
     pub fn ensure_running(&self) -> AppResult<HostInfo> {
-        self.ensure_host(true)?
-            .ok_or_else(|| AppError::host_unavailable("The AgentDeck session host is not running."))
+        self.ensure_host(true)?.ok_or_else(|| {
+            AppError::host_unavailable("The HuddlePane session host is not running.")
+        })
     }
 
     /// The running host's discovery info, without starting one.

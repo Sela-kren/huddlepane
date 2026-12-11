@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   activateTab,
   allGroups,
+  chatIdOfTab,
+  chatTabId,
   closeGroup,
   closeTab,
   computeRects,
@@ -381,5 +383,32 @@ describe('serialize and restore', () => {
     expect(tabs(allGroups(restored?.root ?? createGroup())[1])).toEqual(['b']);
     expect(restored?.sidebar).toEqual({ visible: true, view: 'sessions', width: 800 });
     sumSizes(restored?.root ?? createGroup());
+  });
+});
+
+describe('chat tabs', () => {
+  it('tells chat tabs from session tabs', () => {
+    expect(chatIdOfTab(chatTabId('c1'))).toBe('c1');
+    expect(chatIdOfTab('c1')).toBeNull();
+  });
+
+  it('restores chat tabs that still exist, next to sessions', () => {
+    const a = createGroup(['s1', chatTabId('c1')], 1);
+    const r = splitGroup(a, a.id, 'right', chatTabId('gone'));
+    const blob = serializeLayout(r.root, r.groupId, { ...DEFAULT_SIDEBAR, view: 'chat' });
+    const restored = restoreLayout(
+      JSON.parse(JSON.stringify(blob)),
+      new Set(['s1', chatTabId('c1')]),
+    );
+    expect(restored?.sidebar.view).toBe('chat');
+    const groups = restored ? allGroups(restored.root) : [];
+    expect(groups.map(tabs)).toEqual([['s1', chatTabId('c1')]]);
+  });
+
+  it('prunes a deleted chat and keeps the rest', () => {
+    const g = createGroup(['s1', chatTabId('c1'), chatTabId('c2')], 2);
+    const r = pruneSessions(g, new Set(['s1', chatTabId('c2')])) as GroupNode;
+    expect(tabs(r)).toEqual(['s1', chatTabId('c2')]);
+    expect(r.activeIndex).toBe(1);
   });
 });

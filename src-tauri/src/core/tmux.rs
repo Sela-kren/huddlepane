@@ -1,6 +1,6 @@
 //! tmux control (macOS/Linux persistence backend).
 //!
-//! Each AgentDeck session is one tmux session named `agentdeck-<slug>`,
+//! Each HuddlePane session is one tmux session named `agentdeck-<slug>`,
 //! created detached with `tmux new-session -d`. The GUI attaches by spawning
 //! `tmux attach-session -t =<name>` inside a local PTY (see
 //! [`attach_args`]). Management commands run through [`CommandRunner`], so

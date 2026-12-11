@@ -3,9 +3,9 @@
 //! A profile is a name, an agent kind, a UI color and a config dir at
 //! `~/.agentdeck/profiles/<name>/`. Launching a Claude session for a profile
 //! sets `CLAUDE_CONFIG_DIR=<config dir>`; the user runs `/login` once per
-//! profile. AgentDeck never reads, copies or logs anything inside the config
+//! profile. HuddlePane never reads, copies or logs anything inside the config
 //! dir except Claude's `settings.json` (to merge its status hooks).
-//! AgentDeck's own metadata lives outside the dir, in
+//! HuddlePane's own metadata lives outside the dir, in
 //! `~/.agentdeck/profiles.json` (name, agent, color only).
 
 use std::path::Path;

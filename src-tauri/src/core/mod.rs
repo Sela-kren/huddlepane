@@ -7,6 +7,8 @@
 //! server), which run without Tauri.
 
 pub mod backend;
+pub mod chat;
+pub mod chat_claude;
 pub mod config;
 pub mod error;
 pub mod fsutil;
@@ -37,6 +39,8 @@ use backend::{
     BackendSession, BackendSpawn, HostLauncher, NativeHostBackend, SessionBackend, SessionStream,
     TmuxBackend, select_backend,
 };
+use chat::{BotRunner, ChatService};
+use chat_claude::ClaudeBotRunner;
 use config::{AppPaths, HOME_ENV, Settings};
 use error::{AppError, AppResult, ErrorCode};
 use launch::Launch;
@@ -78,6 +82,9 @@ pub trait EventSink: Send + Sync {
     fn sessions_changed(&self);
     /// Emit `pty-exit`.
     fn pty_exit(&self, event: &PtyExitEvent);
+    /// Emit `chat-changed`: a chat was added, changed or removed (`id`), or
+    /// the list of bots changed (`None`).
+    fn chat_changed(&self, _id: Option<&str>) {}
 }
 
 /// Event sink that drops everything (tests, headless use).
@@ -114,8 +121,10 @@ pub struct CoreConfig {
     /// `None` when tmux is unavailable (always on Windows).
     pub tmux: Option<Arc<dyn SessionBackend>>,
     pub tmux_ctl: Option<Arc<dyn Tmux>>,
-    /// The AgentDeck executable, registered as the Claude hook command.
+    /// The HuddlePane executable, registered as the Claude hook command.
     pub exe: Option<PathBuf>,
+    /// Runs the turns of chat bots.
+    pub bots: Arc<dyn BotRunner>,
 }
 
 impl CoreConfig {
@@ -137,6 +146,7 @@ impl CoreConfig {
         } else {
             (None, None)
         };
+        let bots: Arc<dyn BotRunner> = Arc::new(ClaudeBotRunner::new(Arc::clone(&runner)));
         Self {
             paths,
             runner,
@@ -145,6 +155,7 @@ impl CoreConfig {
             tmux,
             tmux_ctl,
             exe,
+            bots,
         }
     }
 }
@@ -158,7 +169,8 @@ struct Inner {
     tmux_ctl: Option<Arc<dyn Tmux>>,
     exe: Option<PathBuf>,
     settings: Mutex<Settings>,
-    profiles: ProfileStore,
+    profiles: Arc<ProfileStore>,
+    chats: ChatService,
     sessions: SessionRegistry,
     attachments: Mutex<HashMap<String, Box<dyn SessionStream>>>,
     /// Serializes session and profile mutations.
@@ -205,7 +217,14 @@ impl Core {
                 ProfileStore::load(cfg.paths.clone())?
             }
         };
+        let profiles = Arc::new(profiles);
         let sessions = SessionRegistry::load(cfg.paths.sessions_file());
+        let chats = ChatService::load(
+            cfg.paths.clone(),
+            Arc::clone(&profiles),
+            Arc::clone(&events),
+            cfg.bots,
+        );
         Ok(Self {
             inner: Arc::new(Inner {
                 runner: cfg.runner,
@@ -216,6 +235,7 @@ impl Core {
                 exe: cfg.exe,
                 settings: Mutex::new(settings),
                 profiles,
+                chats,
                 sessions,
                 attachments: Mutex::new(HashMap::new()),
                 ops: Mutex::new(()),
@@ -230,6 +250,11 @@ impl Core {
 
     pub fn paths(&self) -> &AppPaths {
         &self.inner.paths
+    }
+
+    /// Bots and chats.
+    pub fn chats(&self) -> &ChatService {
+        &self.inner.chats
     }
 
     /// Start the status file watcher and the 1 s status ticker, and run the
@@ -291,7 +316,7 @@ impl Core {
         self.backend(kind).ok_or_else(|| {
             AppError::new(
                 ErrorCode::TmuxNotInstalled,
-                "This session uses tmux, but tmux was not found on PATH. Install tmux and restart AgentDeck.",
+                "This session uses tmux, but tmux was not found on PATH. Install tmux and restart HuddlePane.",
             )
         })
     }
@@ -320,6 +345,14 @@ impl Core {
             .map(|s| s.name.as_str())
             .collect();
         if live.is_empty() {
+            if self.inner.chats.profile_busy(name) {
+                return Err(AppError::new(
+                    ErrorCode::ProfileInUse,
+                    format!(
+                        "Cannot {action} profile \"{name}\" while one of its bots is in a running chat. Stop the chat first."
+                    ),
+                ));
+            }
             return Ok(());
         }
         Err(AppError::new(
@@ -345,6 +378,9 @@ impl Core {
         self.inner.profiles.get(name)?;
         self.ensure_profile_unused(name, "rename")?;
         let profile = self.inner.profiles.rename(name, new_name)?;
+        if let Err(err) = self.inner.chats.profile_renamed(name, &profile.name) {
+            tracing::warn!("chat bots did not follow the rename of {name}: {err}");
+        }
         let mut sessions = self.inner.sessions.list();
         let mut changed = false;
         for s in &mut sessions {

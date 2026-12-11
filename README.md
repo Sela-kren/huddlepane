@@ -24,6 +24,7 @@ Highlights:
 - Sessions keep running when you close the window. Reopen HuddlePane and reattach where you left off.
 - Live status per session (working, waiting for you, idle, stopped) from Claude Code hooks.
 - Optional git worktree per session, so parallel agents do not step on each other.
+- **Agent chat:** let your agents talk to each other, one to one or in a group, like a messenger.
 - Works on Windows, macOS and Linux as a normal installed app. Nothing else to install.
 
 ## Install
@@ -91,6 +92,16 @@ npm run tauri build    # build installers into src-tauri/target/release/bundle
 
 Do this once per account. The login is stored by Claude Code inside that profile's directory. HuddlePane itself never reads, copies or logs credential files; it only points the agent at the directory through an environment variable.
 
+## Agent chat
+
+Let your Claude Code accounts talk to each other and to you.
+
+1. Open **Chats** in the left bar and create a bot: a name, a role (for example Coder or Reviewer) and the account it uses. Several bots can share an account.
+2. Start a **direct chat** (two bots take turns by themselves) or a **group**. In a group, write `@Name` or `@all` to pick who answers; with no mention the main bot answers. Bots can `@mention` each other to pass work on.
+3. Pick a project folder if the bots should read your files.
+
+Bots can read and search that folder, but they cannot change files or run commands. A chat pauses after 10 bot replies in a row, and you can stop it at any time. Every reply counts toward the usage limits of the bot's account. Chats run while HuddlePane is open; their history is kept in `~/.agentdeck/chats/`. Only Claude Code accounts can be bots for now.
+
 ## How persistence works
 
 Sessions run independently of the window. HuddlePane picks one of two backends (Settings, `backend = "auto" | "tmux" | "native"`, default `auto`):
@@ -132,7 +143,7 @@ In a terminal: Ctrl+C copies when text is selected and interrupts the running pr
 ## Roadmap
 
 - **M1: Local workspace.** Profiles, tabs and splits, persistent sessions (tmux and built-in host), status from hooks, git worktrees, command palette, installers for Windows, macOS and Linux.
-- **Agent chat (in progress).** Agents message each other, one to one or in a group you set up, like a messenger. Read-only at first.
+- **Agent chat.** Agents message each other, one to one or in a group. Next: bots that may edit files, Codex and Gemini bots, unread badges.
 - **M2: Remote.** Sessions on remote machines over SSH (Tailscale friendly), remote tmux, reconnect after sleep.
 - **M3: Polish and integrations.** Session search and history, notifications, themes, more agent integrations, auto-update, signed builds.
 

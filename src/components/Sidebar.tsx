@@ -1,6 +1,7 @@
 import { useLayoutStore } from '../stores/layout';
 import { Sash } from '../panes/Sash';
 import { AccountsView } from './views/AccountsView';
+import { ChatsView } from './views/ChatsView';
 import { PlaceholderView } from './views/PlaceholderView';
 import { SessionsView } from './views/SessionsView';
 import { SettingsView } from './views/SettingsView';
@@ -15,6 +16,9 @@ export function Sidebar() {
   switch (view) {
     case 'sessions':
       body = <SessionsView />;
+      break;
+    case 'chat':
+      body = <ChatsView />;
       break;
     case 'accounts':
       body = <AccountsView />;

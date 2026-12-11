@@ -6,6 +6,7 @@ import { Codicon } from './primitives';
 
 const TOP: { view: SidebarView; label: string; icon: string }[] = [
   { view: 'sessions', label: 'Sessions', icon: 'layers' },
+  { view: 'chat', label: 'Chat', icon: 'comment-discussion' },
   { view: 'accounts', label: 'Accounts', icon: 'account' },
   { view: 'explorer', label: 'Explorer', icon: 'files' },
   { view: 'tasks', label: 'Tasks', icon: 'checklist' },

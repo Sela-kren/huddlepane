@@ -1,5 +1,5 @@
 /**
- * The AgentDeck mark: three stacked, offset cards with a prompt chevron on
+ * The HuddlePane mark: three stacked, offset cards with a prompt chevron on
  * the front card. Original artwork; uses `currentColor`.
  */
 export function DeckMark({ className, title }: { className?: string; title?: string }) {

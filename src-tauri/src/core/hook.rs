@@ -1,6 +1,6 @@
 //! `agentdeck hook <event>`: the Claude Code hook handler.
 //!
-//! AgentDeck registers itself as a Claude Code hook command (in the
+//! HuddlePane registers itself as a Claude Code hook command (in the
 //! profile's `settings.json`, written by the backend, never by reading
 //! credentials) like:
 //!
@@ -9,7 +9,7 @@
 //! ```
 //!
 //! Claude Code runs it with the hook JSON on stdin. The handler reads the
-//! session id from the `AGENTDECK_SESSION` env var (set by AgentDeck when it
+//! session id from the `AGENTDECK_SESSION` env var (set by HuddlePane when it
 //! launched the session), maps the event to a [`SessionStatus`] and writes
 //! `~/.agentdeck/status/<session>.json` atomically (write temp + rename).
 //! No shell scripts, so it works the same on Windows.
@@ -17,11 +17,11 @@
 //! The handler must be fast, must never block Claude, must print nothing on
 //! stdout (Claude adds the stdout of some hooks to the model context) and
 //! must exit 0 even when `AGENTDECK_SESSION` is missing (a session not
-//! started by AgentDeck) or anything fails.
+//! started by HuddlePane) or anything fails.
 //!
 //! # Registration
 //!
-//! [`install_claude_hooks`] merges AgentDeck's entries into
+//! [`install_claude_hooks`] merges HuddlePane's entries into
 //! `<profile config dir>/settings.json`, preserving every other key and every
 //! other hook (format: <https://code.claude.com/docs/en/hooks>):
 //!
@@ -48,7 +48,7 @@ use super::fsutil;
 use super::session::{SessionStatus, is_valid_session_id};
 use super::status::StatusFile;
 
-/// Env var carrying the AgentDeck session id into the agent process.
+/// Env var carrying the HuddlePane session id into the agent process.
 pub const SESSION_ENV: &str = "AGENTDECK_SESSION";
 
 /// Hook events understood by `agentdeck hook <event>`.
@@ -183,7 +183,7 @@ fn now_rfc3339_millis() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Events AgentDeck registers, as (Claude event name, CLI name, matcher).
+/// Events HuddlePane registers, as (Claude event name, CLI name, matcher).
 pub const REGISTERED: &[(&str, HookEvent, Option<&str>)] = &[
     ("SessionStart", HookEvent::SessionStart, None),
     ("UserPromptSubmit", HookEvent::UserPromptSubmit, None),
@@ -293,7 +293,7 @@ pub fn hook_entry(exe: &str, event: HookEvent, exec_form: bool) -> Value {
     }
 }
 
-/// Whether a hook handler object was written by AgentDeck: its program is
+/// Whether a hook handler object was written by HuddlePane: its program is
 /// an `agentdeck` executable invoked with `hook <event>`.
 pub fn is_agentdeck_hook(hook: &Value) -> bool {
     let Some(command) = hook.get("command").and_then(Value::as_str) else {
@@ -319,8 +319,8 @@ pub fn is_agentdeck_hook(hook: &Value) -> bool {
     stem_is_agentdeck(&command[..idx]) && HookEvent::parse(event.trim()).is_some()
 }
 
-/// Merge AgentDeck's hooks into a parsed settings document. Removes any
-/// previous AgentDeck hook (for example from an older exe path) and appends
+/// Merge HuddlePane's hooks into a parsed settings document. Removes any
+/// previous HuddlePane hook (for example from an older exe path) and appends
 /// one matcher group per registered event. Everything else is preserved in
 /// order. Returns true if the document changed.
 pub fn merge_hooks(settings: &mut Value, exe: &str, exec_form: bool) -> bool {
@@ -336,7 +336,7 @@ pub fn merge_hooks(settings: &mut Value, exe: &str, exec_form: bool) -> bool {
         .get_mut("hooks")
         .and_then(Value::as_object_mut)
         .expect("hooks object");
-    // 1. Strip every AgentDeck handler, dropping groups that become empty.
+    // 1. Strip every HuddlePane handler, dropping groups that become empty.
     for groups in hooks.values_mut() {
         let Some(list) = groups.as_array_mut() else {
             continue;
@@ -378,7 +378,7 @@ pub enum HookInstall {
     SkippedInvalid,
 }
 
-/// Merge AgentDeck's hooks into `<config_dir>/settings.json` (created if
+/// Merge HuddlePane's hooks into `<config_dir>/settings.json` (created if
 /// missing). An unparsable file is never overwritten.
 pub fn install_claude_hooks(
     config_dir: &Path,
@@ -439,9 +439,9 @@ mod tests {
     use crate::core::testutil::TempDir;
 
     const EXE: &str = if cfg!(windows) {
-        r"C:\Program Files\AgentDeck\agentdeck.exe"
+        r"C:\Program Files\HuddlePane\agentdeck.exe"
     } else {
-        "/Applications/AgentDeck.app/Contents/MacOS/agentdeck"
+        "/Applications/HuddlePane.app/Contents/MacOS/agentdeck"
     };
 
     #[test]

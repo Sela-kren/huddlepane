@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { reportError } from '../../app/commands';
 import { useUiStore, type DialogState } from '../../stores/ui';
 import { AccountAddedDialog, AddAccountDialog } from './AccountDialogs';
+import { BotDialog } from './BotDialog';
+import { ChatDialog } from './ChatDialog';
 import { Modal } from './Modal';
 import { NewSessionDialog } from './NewSessionDialog';
 
@@ -56,6 +58,10 @@ export function DialogHost() {
       return <AddAccountDialog />;
     case 'accountAdded':
       return <AccountAddedDialog profile={dialog.profile} />;
+    case 'bot':
+      return <BotDialog bot={dialog.bot} returnTo={dialog.returnTo} />;
+    case 'chat':
+      return <ChatDialog chat={dialog.chat} draft={dialog.draft} />;
     case 'confirm':
       return <ConfirmDialog d={dialog} />;
   }

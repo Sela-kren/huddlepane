@@ -1,18 +1,21 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 import { closeSessionTab, splitActive } from '../app/commands';
 import { tabMenuItems } from '../app/menus';
-import { STATUS_LABELS } from '../components/labels';
+import { ChatView } from '../chat/ChatView';
+import { ChatIcon } from '../chat/parts';
+import { CHAT_STATE_LABELS, STATUS_LABELS } from '../components/labels';
 import { AccountBadge, Codicon, StatusDot } from '../components/primitives';
 import type { Session } from '../ipc/types';
 import { shortcutFor } from '../palette/keys';
+import { useChatsStore } from '../stores/chats';
 import { useLayoutStore } from '../stores/layout';
 import { useProfilesStore } from '../stores/profiles';
 import { useSession } from '../stores/sessions';
 import { useUiStore } from '../stores/ui';
 import { TerminalView } from '../terminal/TerminalView';
 import { beginTabDrag, useDndStore } from './dnd';
-import type { GroupNode } from './tree';
+import { chatIdOfTab, type GroupNode } from './tree';
 import { Welcome } from './Welcome';
 
 function basename(path: string): string {
@@ -28,6 +31,7 @@ export function TabGroup({ group, maximized = false }: { group: GroupNode; maxim
   const closeGroup = useLayoutStore((s) => s.closeGroup);
   const target = useDndStore((s) => (s.target?.groupId === group.id ? s.target : null));
   const active = group.tabs[group.activeIndex]?.sessionId;
+  const activeChat = active ? chatIdOfTab(active) : null;
   const tabsRef = useRef<HTMLDivElement>(null);
 
   // Keep the active tab scrolled into view.
@@ -41,12 +45,12 @@ export function TabGroup({ group, maximized = false }: { group: GroupNode; maxim
   return (
     <section
       className={`group ${focused ? 'focused' : ''}`}
-      aria-label="Terminal group"
+      aria-label="Tab group"
       onPointerDownCapture={() => focusGroup(group.id)}
     >
       {!empty && (
         <div className="tabstrip" data-tabstrip={group.id}>
-          <div className="tabs" role="tablist" aria-label="Open sessions" ref={tabsRef}>
+          <div className="tabs" role="tablist" aria-label="Open tabs" ref={tabsRef}>
             {group.tabs.map((t, i) => (
               <TabItem
                 key={t.sessionId}
@@ -97,7 +101,13 @@ export function TabGroup({ group, maximized = false }: { group: GroupNode; maxim
         </div>
       )}
       <div className="group-body" data-group-body={group.id}>
-        {active ? <TerminalView sessionId={active} focused={focused} /> : <Welcome />}
+        {activeChat ? (
+          <ChatView key={activeChat} chatId={activeChat} focused={focused} />
+        ) : active ? (
+          <TerminalView sessionId={active} focused={focused} />
+        ) : (
+          <Welcome />
+        )}
         {target?.kind === 'zone' && <DropOverlay zone={target.zone} />}
       </div>
     </section>
@@ -123,29 +133,91 @@ function tabDescription(s: Session): string {
   return folder === s.name ? '' : folder;
 }
 
-function TabItem({
-  sessionId,
-  index,
-  groupId,
-  active,
-}: {
+interface TabItemProps {
   sessionId: string;
   index: number;
   groupId: string;
   active: boolean;
-}) {
-  const session = useSession(sessionId);
+}
+
+function TabItem(props: TabItemProps) {
+  const chatId = chatIdOfTab(props.sessionId);
+  return chatId ? <ChatTab {...props} chatId={chatId} /> : <SessionTab {...props} />;
+}
+
+function ChatTab({ chatId, ...props }: TabItemProps & { chatId: string }) {
+  const chat = useChatsStore((s) => s.chats.find((c) => c.id === chatId));
+  const name = chat?.name ?? 'Unknown chat';
+  const state = CHAT_STATE_LABELS[chat?.state ?? 'idle'];
+  return (
+    <TabShell
+      {...props}
+      name={name}
+      ariaLabel={`${name}, chat, ${state}`}
+      title={`${name}\nChat, ${state}`}
+      closeTitle={`Close (${shortcutFor('tab.close') ?? ''})`}
+      icon={<ChatIcon kind={chat?.kind ?? 'direct'} state={chat?.state ?? 'idle'} />}
+    />
+  );
+}
+
+function SessionTab(props: TabItemProps) {
+  const session = useSession(props.sessionId);
   const profile = useProfilesStore((s) =>
     session?.profile ? s.profiles.find((p) => p.name === session.profile) : undefined,
   );
+  const name = session?.name ?? 'Unknown session';
+  const status = session?.status ?? 'stopped';
+  return (
+    <TabShell
+      {...props}
+      name={name}
+      desc={session ? tabDescription(session) : ''}
+      ariaLabel={`${name}, ${STATUS_LABELS[status]}${profile ? `, account ${profile.name}` : ''}`}
+      title={
+        session
+          ? `${session.name}\n${session.worktree?.path ?? session.cwd}\n${STATUS_LABELS[status]}`
+          : name
+      }
+      closeTitle={`Close (${shortcutFor('tab.close') ?? ''}). The session keeps running.`}
+      icon={
+        <>
+          {session?.profile ? (
+            <AccountBadge profile={profile} name={session.profile} />
+          ) : (
+            <Codicon name="terminal" />
+          )}
+          <StatusDot status={status} />
+        </>
+      }
+    />
+  );
+}
+
+/** A tab: label, drag and drop, keyboard, menu and close button. */
+function TabShell({
+  sessionId,
+  index,
+  groupId,
+  active,
+  name,
+  desc = '',
+  ariaLabel,
+  title,
+  closeTitle,
+  icon,
+}: TabItemProps & {
+  name: string;
+  desc?: string;
+  ariaLabel: string;
+  title: string;
+  closeTitle: string;
+  icon: ReactNode;
+}) {
   const dragging = useDndStore((s) => s.drag?.sessionId === sessionId);
   const activate = useLayoutStore((s) => s.activate);
   const toggleMaximize = useLayoutStore((s) => s.toggleMaximize);
   const openMenu = useUiStore((s) => s.openMenu);
-
-  const name = session?.name ?? 'Unknown session';
-  const status = session?.status ?? 'stopped';
-  const desc = session ? tabDescription(session) : '';
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const tabs = [
@@ -168,15 +240,11 @@ function TabItem({
     <div
       role="tab"
       aria-selected={active}
-      aria-label={`${name}, ${STATUS_LABELS[status]}${profile ? `, account ${profile.name}` : ''}`}
+      aria-label={ariaLabel}
       tabIndex={active ? 0 : -1}
       data-tab-index={index}
       className={`tab ${active ? 'active' : ''} ${dragging ? 'dragging' : ''}`}
-      title={
-        session
-          ? `${session.name}\n${session.worktree?.path ?? session.cwd}\n${STATUS_LABELS[status]}`
-          : name
-      }
+      title={title}
       onPointerDown={(e) => {
         if ((e.target as HTMLElement).closest('.tab-close')) return;
         beginTabDrag(e, { sessionId, groupId, label: name }, () => activate(groupId, index));
@@ -203,20 +271,13 @@ function TabItem({
       }}
       onKeyDown={onKeyDown}
     >
-      <span className="tab-icon">
-        {session?.profile ? (
-          <AccountBadge profile={profile} name={session.profile} />
-        ) : (
-          <Codicon name="terminal" />
-        )}
-        <StatusDot status={status} />
-      </span>
+      <span className="tab-icon">{icon}</span>
       <span className="tab-label">{name}</span>
       {desc && <span className="tab-desc">{desc}</span>}
       <button
         type="button"
         className="tab-close"
-        title={`Close (${shortcutFor('tab.close') ?? ''}). The session keeps running.`}
+        title={closeTitle}
         aria-label={`Close ${name}`}
         tabIndex={-1}
         onClick={(e) => {

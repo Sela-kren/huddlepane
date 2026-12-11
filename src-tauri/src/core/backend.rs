@@ -54,7 +54,7 @@ pub struct BackendSession {
     pub tail: Option<String>,
     /// Start directory, if known.
     pub cwd: Option<String>,
-    /// The env AgentDeck passed at creation, when cheap to get.
+    /// The env HuddlePane passed at creation, when cheap to get.
     pub env: Vec<(String, String)>,
 }
 
@@ -100,7 +100,7 @@ pub trait SessionBackend: Send + Sync {
     /// Open an attachment at `size`.
     fn attach(&self, backend_name: &str, size: PtySize) -> AppResult<Box<dyn SessionStream>>;
 
-    /// The AgentDeck env of a listed session (for re-adoption).
+    /// The HuddlePane env of a listed session (for re-adoption).
     fn session_env(&self, session: &BackendSession) -> Vec<(String, String)> {
         session.env.clone()
     }

@@ -33,6 +33,14 @@ pub enum ErrorCode {
     InvalidName,
     /// The native host daemon could not be started or reached.
     HostUnavailable,
+    /// No chat with that id.
+    ChatNotFound,
+    /// No chat bot with that id.
+    BotNotFound,
+    /// Refused while a bot is writing in the chat.
+    ChatBusy,
+    /// Bot delete refused while a chat has the bot.
+    BotInUse,
     /// Filesystem or process I/O failure.
     Io,
     /// Anything else. Should be rare.
@@ -53,6 +61,10 @@ impl ErrorCode {
             Self::SessionNotFound => "session_not_found",
             Self::InvalidName => "invalid_name",
             Self::HostUnavailable => "host_unavailable",
+            Self::ChatNotFound => "chat_not_found",
+            Self::BotNotFound => "bot_not_found",
+            Self::ChatBusy => "chat_busy",
+            Self::BotInUse => "bot_in_use",
             Self::Io => "io",
             Self::Internal => "internal",
         }
@@ -131,14 +143,14 @@ impl From<serde_json::Error> for AppError {
 impl From<toml::de::Error> for AppError {
     fn from(err: toml::de::Error) -> Self {
         Self::internal(format!(
-            "The AgentDeck config file is not valid TOML: {err}."
+            "The HuddlePane config file is not valid TOML: {err}."
         ))
     }
 }
 
 impl From<toml::ser::Error> for AppError {
     fn from(err: toml::ser::Error) -> Self {
-        Self::internal(format!("Could not save the AgentDeck config file: {err}."))
+        Self::internal(format!("Could not save the HuddlePane config file: {err}."))
     }
 }
 
@@ -175,6 +187,10 @@ mod tests {
             ErrorCode::SessionNotFound,
             ErrorCode::InvalidName,
             ErrorCode::HostUnavailable,
+            ErrorCode::ChatNotFound,
+            ErrorCode::BotNotFound,
+            ErrorCode::ChatBusy,
+            ErrorCode::BotInUse,
             ErrorCode::Io,
             ErrorCode::Internal,
         ] {

@@ -16,6 +16,7 @@ import {
   type SessionStatus,
   type Settings,
 } from '../types';
+import { MockChats, type MockChatsData } from './chats';
 import { FakePty } from './fakePty';
 
 export interface MockChannel {
@@ -27,6 +28,8 @@ interface Persisted {
   sessions: Session[];
   layout: unknown;
   settings: Settings;
+  /** Missing in state saved before chats existed. */
+  chats?: MockChatsData;
 }
 
 export interface MockOptions {
@@ -36,6 +39,8 @@ export interface MockOptions {
   latency?: number;
   /** Let one agent session pick up work by itself every so often. */
   activity?: boolean;
+  /** How long a fake chat bot writes, in ms. */
+  chatDelay?: number;
 }
 
 const STORAGE_KEY = 'agentdeck.mock.v1';
@@ -170,10 +175,21 @@ export class MockBackend {
   private listeners = new Map<string, Set<Listener>>();
   private encoder = new TextEncoder();
   private pickIndex = 0;
+  private chats: MockChats;
   private activityTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: MockOptions = {}) {
     this.state = this.load();
+    this.state.chats ??= { bots: [], chats: [] };
+    this.chats = new MockChats({
+      data: this.state.chats,
+      delay: options.chatDelay ?? 1500,
+      profiles: () => this.state.profiles,
+      changed: (id) => {
+        this.save();
+        this.emit(EVENTS.chatChanged, { id });
+      },
+    });
     for (const s of this.state.sessions) {
       if (s.status !== 'stopped') this.spawn(s, s.status);
     }
@@ -185,6 +201,7 @@ export class MockBackend {
   dispose(): void {
     if (this.activityTimer) clearInterval(this.activityTimer);
     for (const pty of this.ptys.values()) pty.kill();
+    this.chats.dispose();
   }
 
   // ---- events ---------------------------------------------------------------
@@ -243,6 +260,12 @@ export class MockBackend {
       throw err(
         'profile_in_use',
         `Cannot ${action} "${name}" while ${running} of its sessions ${running === 1 ? 'is' : 'are'} running. Stop them first.`,
+      );
+    }
+    if (this.chats.profileBusy(name)) {
+      throw err(
+        'profile_in_use',
+        `Cannot ${action} "${name}" while one of its bots is writing. Stop the chat first.`,
       );
     }
   }
@@ -385,6 +408,7 @@ export class MockBackend {
         p.name = newName;
         p.configDir = `${HOME}\\.agentdeck\\profiles\\${newName}`;
         for (const s of this.state.sessions) if (s.profile === name) s.profile = newName;
+        this.chats.profileRenamed(name, newName);
         this.save();
         this.emit(EVENTS.sessionsChanged, null);
         return structuredClone(p);
@@ -587,6 +611,7 @@ export class MockBackend {
       }
 
       default:
+        if (this.chats.handles(cmd)) return this.chats.handle(cmd, args);
         throw err('internal', `The mock does not implement "${cmd}".`);
     }
   }

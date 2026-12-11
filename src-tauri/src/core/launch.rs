@@ -32,16 +32,16 @@ pub struct Launch {
 pub fn install_hint(agent: &AgentKind) -> &'static str {
     match agent {
         AgentKind::Claude => {
-            "Install Claude Code (see https://code.claude.com/docs/en/setup), then restart AgentDeck."
+            "Install Claude Code (see https://code.claude.com/docs/en/setup), then restart HuddlePane."
         }
         AgentKind::Codex => {
-            "Install it with \"npm install -g @openai/codex\", then restart AgentDeck."
+            "Install it with \"npm install -g @openai/codex\", then restart HuddlePane."
         }
         AgentKind::Gemini => {
-            "Install it with \"npm install -g @google/gemini-cli\", then restart AgentDeck."
+            "Install it with \"npm install -g @google/gemini-cli\", then restart HuddlePane."
         }
         AgentKind::Aider => {
-            "Install it with \"python -m pip install aider-install\" and \"aider-install\", then restart AgentDeck."
+            "Install it with \"python -m pip install aider-install\" and \"aider-install\", then restart HuddlePane."
         }
         AgentKind::Custom { .. } => "Check the command in the profile settings.",
     }
