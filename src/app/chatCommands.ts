@@ -11,17 +11,19 @@ import {
   chatSend,
   chatStop,
   chatTask,
+  chatTerminal,
   chatUpdate,
   openFolder,
   pickFolder,
 } from '../ipc/api';
 import type { Bot, ChatAsk, ChatKind, ChatTaskChange } from '../ipc/types';
-import { activeSessionOf, chatIdOfTab, chatTabId, findGroup } from '../panes/tree';
+import { activeSessionOf, chatIdOfTab, chatTabId, findGroup, groupOfSession } from '../panes/tree';
 import { getBot, getChat, isBotAccount, useChatsStore } from '../stores/chats';
 import { useLayoutStore } from '../stores/layout';
 import { useProfilesStore } from '../stores/profiles';
+import { useSessionsStore } from '../stores/sessions';
 import { useUiStore, type ChatDialogState, type MenuEntry } from '../stores/ui';
-import { newShell, reportError, toast } from './commands';
+import { newShell, reportError, stopSession, toast } from './commands';
 
 export function openChatTab(id: string, groupId?: string | null): void {
   useLayoutStore.getState().open(chatTabId(id), groupId);
@@ -399,6 +401,51 @@ export function chatFolderMenuItems(id: string): MenuEntry[] {
       run: () => void setChatFolder(id, null),
     },
   ];
+}
+
+/**
+ * Talk to a bot directly in a terminal, next to the chat. It goes on from a
+ * copy of what the bot remembers; a second click shows the same terminal.
+ */
+export async function openBotTerminal(chatId: string, botId: string): Promise<void> {
+  try {
+    const session = await chatTerminal(chatId, botId);
+    useSessionsStore.getState().upsert(session);
+    void useSessionsStore
+      .getState()
+      .refresh()
+      .catch(() => undefined);
+    const layout = useLayoutStore.getState();
+    const shown = groupOfSession(layout.root, session.id);
+    const chat = groupOfSession(layout.root, chatTabId(chatId));
+    if (shown) layout.open(session.id, shown.id);
+    else if (chat) layout.split(chat.id, 'bottom', session.id);
+    else layout.open(session.id);
+    stopWhenClosed(session.id);
+  } catch (err) {
+    reportError(err);
+  }
+}
+
+/** Bot terminals that are open in a tab. */
+const botTerminals = new Set<string>();
+let watchingTabs = false;
+
+/**
+ * Stop a bot terminal once its tab is closed: an agent left running in the
+ * background keeps hundreds of MB of memory. Its conversation is saved.
+ */
+function stopWhenClosed(id: string): void {
+  botTerminals.add(id);
+  if (watchingTabs) return;
+  watchingTabs = true;
+  useLayoutStore.subscribe(({ root }) => {
+    for (const sid of [...botTerminals]) {
+      if (groupOfSession(root, sid)) continue;
+      botTerminals.delete(sid);
+      void stopSession(sid);
+    }
+  });
 }
 
 export function botMenuItems(bot: Bot): MenuEntry[] {

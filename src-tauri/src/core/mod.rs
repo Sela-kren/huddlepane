@@ -718,11 +718,13 @@ impl Core {
     }
 
     /// What to run for a session.
+    /// `extra`: arguments for the agent of `profile`, after HuddlePane's own.
     fn resolve_launch(
         &self,
         profile: Option<&Profile>,
         command: Option<&str>,
         cwd: &Path,
+        extra: Vec<String>,
     ) -> AppResult<Launch> {
         let runner = self.inner.runner.as_ref();
         match (command, profile) {
@@ -731,11 +733,18 @@ impl Core {
                 launch::resolve_command_line(runner, cmd, hint)
             }
             (None, Some(p)) => {
-                let mut args = self.linked_args(p);
+                // A subcommand such as `codex fork` comes first.
+                let (sub, flags): (Vec<String>, Vec<String>) = match extra.first() {
+                    Some(word) if !word.starts_with('-') => (extra, Vec::new()),
+                    _ => (Vec::new(), extra),
+                };
+                let mut args = sub;
+                args.extend(self.linked_args(p));
                 if lock(&self.inner.settings).share_tools {
                     let dir = self.inner.paths.tools_dir();
                     args.extend(Toolbox::find(&self.inner.home).session_args(p, cwd, &dir));
                 }
+                args.extend(flags);
                 launch::resolve_agent(runner, &p.agent, args)
             }
             (None, None) => Ok(launch::default_shell(runner)),
@@ -845,6 +854,46 @@ impl Core {
     }
 
     pub fn session_create(&self, req: CreateSessionRequest) -> AppResult<Session> {
+        self.session_create_with(req, Vec::new())
+    }
+
+    /// Open a terminal where the user talks to a chat bot directly, with its
+    /// account, in the folder it works in. It goes on from a copy of the
+    /// bot's conversation, so the chat itself is not disturbed.
+    pub fn chat_terminal(&self, chat_id: &str, bot_id: &str) -> AppResult<Session> {
+        let plan = self.inner.chats.bot_terminal(chat_id, bot_id)?;
+        // One terminal per bot and chat: another would be one more agent in
+        // memory and one more copy of the conversation on disk.
+        let existing = self.sessions_list()?;
+        let open = existing.iter().find(|s| {
+            s.machine.is_none()
+                && s.status != SessionStatus::Stopped
+                && s.name.eq_ignore_ascii_case(&plan.name)
+        });
+        if let Some(s) = open {
+            return Ok(s.clone());
+        }
+        let taken = |n: &str| existing.iter().any(|s| s.name.eq_ignore_ascii_case(n));
+        let name = if taken(&plan.name) {
+            session::generate_name(&plan.name, taken)
+        } else {
+            plan.name
+        };
+        let req = CreateSessionRequest {
+            name: Some(name),
+            profile: Some(plan.profile),
+            cwd: plan.cwd,
+            command: None,
+            worktree: false,
+        };
+        self.session_create_with(req, plan.args)
+    }
+
+    fn session_create_with(
+        &self,
+        req: CreateSessionRequest,
+        extra: Vec<String>,
+    ) -> AppResult<Session> {
         let _g = lock(&self.inner.ops);
         let kind = self.new_session_kind()?;
         let profile = match req
@@ -902,7 +951,7 @@ impl Core {
                 session::generate_name(&base, taken)
             }
         };
-        let launch = self.resolve_launch(profile.as_ref(), command.as_deref(), &cwd)?;
+        let launch = self.resolve_launch(profile.as_ref(), command.as_deref(), &cwd, extra)?;
         let backend = self.backend_for(kind)?;
         let live: HashSet<String> = backend
             .list()
@@ -975,8 +1024,12 @@ impl Core {
             None => None,
         };
         Self::check_cwd(Path::new(&s.cwd))?;
-        let launch =
-            self.resolve_launch(profile.as_ref(), s.command.as_deref(), Path::new(&s.cwd))?;
+        let launch = self.resolve_launch(
+            profile.as_ref(),
+            s.command.as_deref(),
+            Path::new(&s.cwd),
+            Vec::new(),
+        )?;
         let backend = self.backend_for(s.backend)?;
         if let Err(err) = backend.kill(&s.backend_name) {
             tracing::warn!("stopping {} before restart failed: {err}", s.backend_name);

@@ -784,6 +784,16 @@ export class MockBackend {
         return folder;
       }
 
+      case 'chat_terminal': {
+        const plan = this.chats.terminalPlan(str('id'), str('botId'));
+        const open = this.state.sessions.find(
+          (s) => s.name.toLowerCase() === plan.name.toLowerCase() && s.status !== 'stopped',
+        );
+        if (open) return structuredClone(open);
+        const name = this.nameTaken(plan.name) ? this.uniqueName(plan.name) : plan.name;
+        return this.handle('session_create', { ...plan, name, command: null, worktree: false });
+      }
+
       default:
         if (this.machines.handles(cmd)) return this.machines.handle(cmd, args);
         if (this.chats.handles(cmd)) return this.chats.handle(cmd, args);

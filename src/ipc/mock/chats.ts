@@ -414,6 +414,18 @@ export class MockChats {
     return rt;
   }
 
+  /** What a terminal to talk to a bot directly needs (see `chat_terminal`). */
+  terminalPlan(id: string, botId: string): { name: string; profile: string; cwd: string } {
+    const c = this.chat(id);
+    const bot = this.members(c).find((b) => b.id === botId);
+    if (!bot) throw err('invalid_name', 'That bot is not in this chat.');
+    return {
+      name: `${bot.name} - ${c.name}`.slice(0, 60),
+      profile: bot.profile,
+      cwd: c.cwd ?? 'C:\\Users\\demo\\.agentdeck\\chats\\rooms',
+    };
+  }
+
   private bot(id: string | undefined): Bot | undefined {
     return this.host.data.bots.find((b) => b.id === id);
   }

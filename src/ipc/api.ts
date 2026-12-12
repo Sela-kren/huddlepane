@@ -263,6 +263,10 @@ export const botSave = (args: SaveBotArgs) =>
     effort: args.effort || null,
   });
 
+/** A terminal to talk to a bot directly, from a copy of its conversation. */
+export const chatTerminal = (id: string, botId: string) =>
+  call<Session>('chat_terminal', { id, botId });
+
 /** The models a bot with this account can pick. Empty when they are unknown. */
 export const botModels = (profile: string) => call<ModelChoice[]>('bot_models', { profile });
 

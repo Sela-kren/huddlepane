@@ -14,7 +14,8 @@ use std::sync::atomic::AtomicBool;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::Value;
 
-use super::chat::{BotRunner, BotStep, BotTurn, LiveTurn, Reply, TurnError, TurnHost};
+use super::chat::{BotModel, BotRunner, BotStep, BotTurn, LiveTurn, Reply, TurnError, TurnHost};
+use super::chat_models;
 use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS};
 use super::profile::AgentKind;
 use super::runner::CommandRunner;
@@ -100,12 +101,10 @@ fn codex_args(turn: &BotTurn) -> Vec<String> {
         }
     }
     let mut args: Vec<String> = args.into_iter().map(str::to_string).collect();
-    if let Some(model) = &turn.model {
-        args.extend(["-m".into(), model.clone()]);
-    }
-    if let Some(effort) = &turn.effort {
-        args.extend(["-c".into(), format!("model_reasoning_effort=\"{effort}\"")]);
-    }
+    args.extend(chat_models::codex_args(&BotModel {
+        model: turn.model.clone(),
+        effort: turn.effort.clone(),
+    }));
     for server in &turn.tools.servers {
         args.extend(server.codex_args().into_iter().flatten());
         // The user allowed it when they ticked it; nobody is there to ask.
@@ -483,10 +482,7 @@ mod tests {
         };
         let args = codex_args(&picked).join(" ");
         assert!(args.contains("-m gpt-6.2-sol"), "{args}");
-        assert!(
-            args.contains("-c model_reasoning_effort=\"ultra\""),
-            "{args}"
-        );
+        assert!(args.contains("-c model_reasoning_effort=ultra"), "{args}");
         assert!(!codex_args(&turn(true, false)).iter().any(|a| a == "-m"));
     }
 }

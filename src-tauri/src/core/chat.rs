@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use super::EventSink;
+use super::chat_models;
 pub use super::chat_models::BotModel;
 use super::chat_pictures::{self, Pictures};
 use super::chat_tasks::{self as tasks, Report, Task, TaskChange, TaskState};
@@ -385,6 +386,16 @@ pub struct CreateChatRequest {
     pub name: Option<String>,
     pub cwd: Option<String>,
     pub bot_ids: Vec<String>,
+}
+
+/// How to open a terminal where the user talks to a bot directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotTerminal {
+    pub name: String,
+    pub profile: String,
+    pub cwd: String,
+    /// For the agent: go on from a copy of the bot's conversation.
+    pub args: Vec<String>,
 }
 
 /// One turn of one bot.
@@ -1567,6 +1578,71 @@ impl ChatService {
         drop(st);
         self.changed(Some(id));
         Ok(())
+    }
+
+    /// What a terminal needs to let the user talk to `bot_id` directly: its
+    /// account, the folder it works in, and its conversation in this chat,
+    /// copied so that the chat goes on unchanged.
+    pub fn bot_terminal(&self, chat_id: &str, bot_id: &str) -> AppResult<BotTerminal> {
+        let st = self.lock();
+        let rec = st
+            .chats
+            .iter()
+            .find(|c| c.file.id == chat_id)
+            .ok_or_else(chat_not_found)?;
+        let file = &rec.file;
+        let bot = st.bot(bot_id).ok_or_else(bot_not_found)?;
+        let member = file
+            .members
+            .iter()
+            .find(|m| m.bot_id == bot_id)
+            .ok_or_else(|| invalid(format!("{} is not in this chat.", bot.name)))?;
+        let account = self.inner.profiles.get(&bot.profile)?;
+        let cwd = match &file.cwd {
+            Some(dir) => PathBuf::from(dir),
+            None => {
+                let room = self.inner.paths.chat_room_dir(&file.id);
+                std::fs::create_dir_all(&room)?;
+                room
+            }
+        };
+        let brain = BotModel {
+            model: bot.model.clone(),
+            effort: bot.effort.clone(),
+        };
+        let mut args = Vec::new();
+        match account.agent {
+            AgentKind::Codex => {
+                if let Some(id) = &member.session_id {
+                    args.push("fork".to_string());
+                    args.extend(chat_models::codex_args(&brain));
+                    args.push(id.clone());
+                } else {
+                    args.extend(chat_models::codex_args(&brain));
+                }
+            }
+            _ => {
+                if let Some(id) = &member.session_id {
+                    args.extend(["--resume".into(), id.clone(), "--fork-session".into()]);
+                }
+                let system = self.inner.paths.chat_prompt_file(&file.id, &bot.id);
+                if system.is_file() {
+                    args.push("--append-system-prompt-file".into());
+                    args.push(system.to_string_lossy().into_owned());
+                }
+                args.extend(chat_models::claude_args(&brain));
+            }
+        }
+        let name: String = format!("{} - {}", bot.name, file.name)
+            .chars()
+            .take(60)
+            .collect();
+        Ok(BotTerminal {
+            name,
+            profile: account.name,
+            cwd: cwd.to_string_lossy().into_owned(),
+            args,
+        })
     }
 
     /// Delete the chat's pictures and bot files once they are `days` old;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { stopChat } from '../app/chatCommands';
+import { editBotDialog, openBotTerminal, stopChat } from '../app/chatCommands';
 import { Codicon } from '../components/primitives';
 import { IconButton } from '../components/views/common';
 import type { Bot, BotStep, ChatDetail } from '../ipc/types';
@@ -139,13 +139,25 @@ function Card({
             {brainLabel(bot) && <span className="bot-brain-tag"> · {brainLabel(bot)}</span>}
           </span>
         </div>
-        {(busy || status === 'waiting') && (
+        <div className="team-actions">
           <IconButton
-            icon="debug-stop"
-            label={busy ? `Stop ${bot.name}` : `Do not let ${bot.name} answer`}
-            onClick={() => void stopChat(chatId, bot.id)}
+            icon="terminal"
+            label={`Talk to ${bot.name} in a terminal`}
+            onClick={() => void openBotTerminal(chatId, bot.id)}
           />
-        )}
+          <IconButton
+            icon="settings-gear"
+            label={`Edit ${bot.name}: model, effort, what it may do`}
+            onClick={() => editBotDialog(bot)}
+          />
+          {(busy || status === 'waiting') && (
+            <IconButton
+              icon="debug-stop"
+              label={busy ? `Stop ${bot.name}` : `Do not let ${bot.name} answer`}
+              onClick={() => void stopChat(chatId, bot.id)}
+            />
+          )}
+        </div>
       </div>
       <div className="team-status">
         <Codicon name={icon} className={working ? 'codicon-modifier-spin' : ''} />

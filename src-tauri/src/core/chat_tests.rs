@@ -1614,3 +1614,79 @@ fn json_shape_matches_the_contract() {
     let events = f.events.0.lock().unwrap();
     assert!(events.contains(&Some(id)) && events.contains(&None));
 }
+
+#[test]
+fn a_bot_opens_in_a_terminal_from_a_copy_of_its_talk() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder]);
+    let c = &f.coder;
+    f.svc
+        .bot_save(
+            Some(&c.id),
+            &c.name,
+            &c.role,
+            &c.profile,
+            BotRights::default(),
+            &[],
+            &BotModel::new(Some("opus"), Some("high")).unwrap(),
+        )
+        .unwrap();
+
+    // Before it said anything there is nothing to go on from.
+    let fresh = f.svc.bot_terminal(&id, &c.id).unwrap();
+    assert!(!fresh.args.contains(&"--resume".to_string()));
+    assert_eq!(fresh.profile, "work");
+    assert!(fresh.name.starts_with("Coder - "));
+    assert_eq!(PathBuf::from(&fresh.cwd), f.paths.chat_room_dir(&id));
+
+    f.send(&id, "hi");
+    let (_, turn) = f.script.turns().pop().unwrap();
+    let t = f.svc.bot_terminal(&id, &c.id).unwrap();
+    let args = t.args.join(" ");
+    assert!(
+        args.starts_with(&format!("--resume {} --fork-session", turn.session_id)),
+        "{args}"
+    );
+    assert!(args.contains("--append-system-prompt-file"), "{args}");
+    assert!(args.ends_with("--model opus --effort high"), "{args}");
+
+    let other = f.svc.bot_terminal(&id, &f.reviewer.id).unwrap_err();
+    assert!(
+        other.message.contains("not in this chat"),
+        "{}",
+        other.message
+    );
+}
+
+#[test]
+fn a_codex_bot_opens_as_a_fork() {
+    let f = Fixture::new();
+    let cx = f
+        .svc
+        .bot_save(
+            None,
+            "Cx",
+            "",
+            "cx",
+            BotRights::default(),
+            &[],
+            &BotModel::new(Some("gpt-6-luna"), None).unwrap(),
+        )
+        .unwrap();
+    let id = f.chat(ChatKind::Group, &[&cx]);
+    f.send(&id, "hi");
+    let sid = f
+        .svc
+        .lock()
+        .chats
+        .iter()
+        .find(|c| c.file.id == id)
+        .unwrap()
+        .file
+        .members[0]
+        .session_id
+        .clone()
+        .expect("Codex named its conversation");
+    let t = f.svc.bot_terminal(&id, &cx.id).unwrap();
+    assert_eq!(t.args, ["fork", "-m", "gpt-6-luna", sid.as_str()]);
+}

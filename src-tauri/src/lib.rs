@@ -183,6 +183,7 @@ pub fn run() {
             commands::chat::bot_save,
             commands::chat::bot_models,
             commands::chat::chat_set_cleanup,
+            commands::chat::chat_terminal,
             commands::chat::bot_delete,
             commands::chat::chats_list,
             commands::chat::chat_get,

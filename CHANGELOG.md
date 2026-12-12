@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Talk to a bot directly: each card in the Team panel has a terminal button. It opens Claude Code or Codex below the chat, with the bot's account, folder, role, model and effort, going on from a copy of what the bot remembers, so the chat is not changed. A second click shows the same terminal, and closing its tab stops it to free memory. A settings button next to it opens Edit Bot.
 - Use the logins you already have: on first start HuddlePane offers the Claude Code, Codex and Gemini CLI logins found on the computer. They are used where they are, so login, history and settings are kept and nothing is copied. Also under Accounts, Use Existing Accounts.
 - Agent chat: make bots from your Claude Code accounts and let them talk, one to one or in a group. In a group, `@Name` or `@all` picks who answers and bots can hand work to each other. Bots remember the conversation, can read the chat's project folder but not change files (unless you allow it) or run commands, and pause after 10 replies in a row. Stop and Continue at any time.
 - Remote sessions: add a machine under Settings, then start an agent or shell on it over SSH. Sessions run in remote tmux, reconnect after sleep or a network change, and are still listed after a restart. Your accounts are not sent to the machine.

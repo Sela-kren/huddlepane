@@ -696,3 +696,46 @@ fn home_expansion() {
     assert_eq!(expand_home("~/x"), home_dir().join("x"));
     assert_eq!(expand_home("/abs"), PathBuf::from("/abs"));
 }
+
+#[test]
+fn a_chat_bot_opens_in_one_terminal() {
+    let f = fixture_opts(b"", true);
+    f.runner.add_on_path("codex");
+    f.core.profile_add("cx", AgentKind::Codex, "#fff").unwrap();
+    let chats = f.core.chats();
+    let brain = chat::BotModel::new(Some("gpt-6-luna"), Some("high")).unwrap();
+    let bot = chats
+        .bot_save(
+            None,
+            "Cx",
+            "",
+            "cx",
+            chat::BotRights::default(),
+            &[],
+            &brain,
+        )
+        .unwrap();
+    let chat = chats
+        .chat_create(chat::CreateChatRequest {
+            kind: chat::ChatKind::Group,
+            name: Some("Team".into()),
+            cwd: None,
+            bot_ids: vec![bot.id.clone()],
+        })
+        .unwrap();
+    let id = &chat.summary.id;
+    let s = f.core.chat_terminal(id, &bot.id).unwrap();
+    assert_eq!(s.name, "Cx - Team");
+    assert_eq!(s.profile.as_deref(), Some("cx"));
+    let spawn = &f.backend.spawns()[0];
+    let args = spawn.args.join(" ");
+    assert!(
+        args.contains("-m gpt-6-luna -c model_reasoning_effort=high"),
+        "{args}"
+    );
+    assert_eq!(spawn.cwd, f.core.paths().chat_room_dir(id));
+    // Again: the same terminal, not one more agent.
+    let again = f.core.chat_terminal(id, &bot.id).unwrap();
+    assert_eq!(again.id, s.id);
+    assert_eq!(f.backend.spawns().len(), 1);
+}

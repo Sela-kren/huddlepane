@@ -179,6 +179,32 @@ fn valid_model(id: &str) -> AppResult<()> {
     }
 }
 
+/// The arguments of Claude Code for `m`.
+pub fn claude_args(m: &BotModel) -> Vec<String> {
+    let m = m.for_agent(&AgentKind::Claude);
+    let mut args = Vec::new();
+    if let Some(model) = m.model {
+        args.extend(["--model".to_string(), model]);
+    }
+    if let Some(effort) = m.effort {
+        args.extend(["--effort".to_string(), effort]);
+    }
+    args
+}
+
+/// The arguments of Codex for `m`.
+pub fn codex_args(m: &BotModel) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(model) = &m.model {
+        args.extend(["-m".to_string(), model.clone()]);
+    }
+    if let Some(effort) = &m.effort {
+        // Not valid TOML, so Codex reads it as text: no quotes for a shell to eat.
+        args.extend(["-c".to_string(), format!("model_reasoning_effort={effort}")]);
+    }
+    args
+}
+
 impl BotModel {
     /// Blank values mean the account's default.
     pub fn new(model: Option<&str>, effort: Option<&str>) -> AppResult<Self> {

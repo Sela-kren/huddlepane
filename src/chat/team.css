@@ -122,6 +122,12 @@
   gap: 10px;
   min-height: 26px;
 }
+.team-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+}
 .team-top .acct-badge.lg {
   width: 26px;
   height: 26px;

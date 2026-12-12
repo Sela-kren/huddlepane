@@ -6,6 +6,7 @@ use crate::core::chat::{
 use crate::core::chat_models::ModelChoice;
 use crate::core::chat_tasks::TaskChange;
 use crate::core::error::AppError;
+use crate::core::session::Session;
 
 use super::{CoreState, blocking};
 
@@ -47,6 +48,16 @@ pub async fn bot_save(
         )
     })
     .await
+}
+
+/// Open a terminal to talk to a bot directly, from a copy of its conversation.
+#[tauri::command]
+pub async fn chat_terminal(
+    core: CoreState<'_>,
+    id: String,
+    bot_id: String,
+) -> Result<Session, AppError> {
+    blocking(&core, move |c| c.chat_terminal(&id, &bot_id)).await
 }
 
 /// The models a bot with this account can pick, with their effort levels.
