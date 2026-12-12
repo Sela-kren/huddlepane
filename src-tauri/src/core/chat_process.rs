@@ -14,9 +14,11 @@ use super::launch;
 use super::profile::{AgentKind, CONFIG_ENV};
 use super::runner::CommandRunner;
 
-/// Longest a single reply may take.
+/// Longest a bot may go without any sign of work (output, a step, a tool
+/// result) before it counts as stuck. A reply that keeps working can take
+/// longer, up to [`TURN_LIMIT`].
 pub fn turn_timeout(turn: &BotTurn) -> Duration {
-    // Building something in another program takes longer than talking.
+    // One step in another program (a render, a build) can be long and quiet.
     let minutes = if turn.tools.servers.is_empty() {
         10
     } else {
@@ -24,6 +26,8 @@ pub fn turn_timeout(turn: &BotTurn) -> Duration {
     };
     Duration::from_secs(minutes * 60)
 }
+/// Longest a single reply may take, however busy the bot is.
+const TURN_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
 /// How often the growing reply is reported.
 const POLL: Duration = Duration::from_millis(60);
 /// How often to look for new pictures.
@@ -36,14 +40,7 @@ pub const MAX_TARGET_CHARS: usize = 160;
 
 /// Inherited variables that would tie the bot to another agent or HuddlePane
 /// session (HuddlePane itself may have been started from one).
-const UNSET: &[&str] = &[
-    "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_SESSION_ID",
-    "AGENTDECK_SESSION",
-    "AGENTDECK_NAME",
-    "AGENTDECK_PROFILE",
-];
+const UNSET: &[&str] = &["AGENTDECK_SESSION", "AGENTDECK_NAME", "AGENTDECK_PROFILE"];
 
 /// Reads what the agent prints during a turn.
 pub trait Follow: Default + Send + 'static {
@@ -127,7 +124,7 @@ pub fn command(
     let start = launch::wrap_for_platform(&path, args);
     let mut cmd = Command::new(&start.program);
     cmd.args(&start.args).current_dir(&turn.cwd);
-    for name in UNSET {
+    for name in UNSET.iter().chain(launch::PARENT_AGENT_ENV) {
         cmd.env_remove(name);
     }
     if std::env::var_os("AGENTDECK_SESSION").is_some() {
@@ -194,7 +191,8 @@ pub fn talk<F: Follow>(
     let mut pictures = Pictures::new(&turn.images, turn.room.as_deref());
     let mut now = LiveTurn::default();
     let mut scanned = Instant::now();
-    let mut report = |done: bool| {
+    // Returns whether the bot showed any sign of work.
+    let mut report = |done: bool| -> bool {
         let (news, bytes) = {
             let mut f = locked();
             (f.news(), f.pictures())
@@ -214,10 +212,12 @@ pub fn talk<F: Follow>(
             now.images.clone_from(&pictures.names);
             host.live(&now);
         }
+        changed
     };
     let stderr = child.stderr.take().map(read_all);
 
-    let mut deadline = Instant::now() + timeout;
+    let started = Instant::now();
+    let mut deadline = started + timeout;
     let mut wanted: Vec<ToolAsk> = Vec::new();
     let mut ended: Option<Instant> = None;
     loop {
@@ -233,10 +233,17 @@ pub fn talk<F: Follow>(
             kill(&mut child);
             return Err(TurnError::Cancelled);
         }
+        if started.elapsed() >= TURN_LIMIT {
+            kill(&mut child);
+            return Err(TurnError::Failed(format!(
+                "Still not finished after {} hours, so it was stopped. Press Continue to go on.",
+                TURN_LIMIT.as_secs() / 3600
+            )));
+        }
         if Instant::now() >= deadline {
             kill(&mut child);
             return Err(TurnError::Failed(format!(
-                "No reply after {} minutes. Press Continue to try again.",
+                "Nothing happened for {} minutes, so it was stopped. Press Continue to try again.",
                 timeout.as_secs() / 60
             )));
         }
@@ -274,7 +281,9 @@ pub fn talk<F: Follow>(
             kill(&mut child);
             break;
         }
-        report(false);
+        if report(false) {
+            deadline = Instant::now() + timeout;
+        }
         std::thread::sleep(POLL);
     }
     if let Some(h) = stdout {
@@ -284,4 +293,114 @@ pub fn talk<F: Follow>(
     let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
     let printed = std::mem::take(&mut *locked());
     Ok((printed, stderr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::chat::Verdict;
+    use crate::core::profile::Profile;
+    use crate::core::testutil::TempDir;
+
+    /// Counts every line as a sign of work.
+    #[derive(Debug, Default)]
+    struct Lines(bool);
+
+    impl Follow for Lines {
+        fn line(&mut self, _line: &str, _cwd: &Path) {
+            self.0 = true;
+        }
+        fn news(&mut self) -> Option<LiveTurn> {
+            std::mem::take(&mut self.0).then(LiveTurn::default)
+        }
+        fn pictures(&mut self) -> Vec<Vec<u8>> {
+            Vec::new()
+        }
+    }
+
+    struct Quiet;
+
+    impl TurnHost for Quiet {
+        fn live(&self, _now: &LiveTurn) {}
+        fn decide(&self, _turn: &BotTurn, _ask: &ToolAsk) -> Option<Verdict> {
+            None
+        }
+        fn withdraw(&self, _ask_id: &str) {}
+    }
+
+    fn script(lines: u32, pause_ms: u32) -> Command {
+        if cfg!(windows) {
+            let mut cmd = Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "1..{lines} | % {{ Write-Output x; Start-Sleep -Milliseconds {pause_ms} }}"
+                ),
+            ]);
+            cmd
+        } else {
+            let mut cmd = Command::new("sh");
+            let pause = f64::from(pause_ms) / 1000.0;
+            cmd.args([
+                "-c",
+                &format!("for i in $(seq {lines}); do echo x; sleep {pause}; done"),
+            ]);
+            cmd
+        }
+    }
+
+    fn run(cmd: Command, tmp: &TempDir) -> Result<(Lines, String), TurnError> {
+        let turn = BotTurn {
+            profile: Profile {
+                name: "work".into(),
+                agent: AgentKind::Claude,
+                color: "#fff".into(),
+                config_dir: "/x".into(),
+                linked: false,
+            },
+            cwd: tmp.path().into(),
+            system_file: tmp.path().join("s.txt"),
+            prompt: String::new(),
+            session_id: "sid".into(),
+            resume: false,
+            files: true,
+            edit: false,
+            run: false,
+            search: false,
+            pictures: Vec::new(),
+            model: None,
+            effort: None,
+            tools: Default::default(),
+            room: None,
+            images: tmp.path().join("images"),
+        };
+        let cancel = AtomicBool::new(false);
+        talk::<Lines>(
+            cmd,
+            &turn,
+            "",
+            false,
+            Duration::from_secs(2),
+            &cancel,
+            &Quiet,
+        )
+    }
+
+    #[test]
+    fn a_busy_bot_may_take_longer_than_the_quiet_limit() {
+        let tmp = TempDir::new();
+        // About 5 s in all, but never 2 s without a line.
+        assert!(run(script(10, 500), &tmp).is_ok());
+    }
+
+    #[test]
+    fn a_quiet_bot_is_stopped() {
+        let tmp = TempDir::new();
+        let err = run(script(1, 8000), &tmp).unwrap_err();
+        let TurnError::Failed(text) = err else {
+            panic!("not stopped");
+        };
+        assert!(text.starts_with("Nothing happened for"), "{text}");
+    }
 }

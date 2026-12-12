@@ -183,6 +183,21 @@ pub fn wrap_for_platform(resolved: &Path, args: Vec<String>) -> Launch {
     }
 }
 
+/// Set by a running Claude Code for the programs it starts. When HuddlePane
+/// itself was started from one, they must not reach our sessions: the agent
+/// there would think it runs inside another one.
+pub const PARENT_AGENT_ENV: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+];
+
 /// `%ComSpec%`, or `cmd.exe` from System32.
 pub fn comspec() -> String {
     std::env::var("ComSpec").unwrap_or_else(|_| {

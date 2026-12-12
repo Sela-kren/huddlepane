@@ -22,6 +22,8 @@ pub struct McpServer {
     def: Value,
     /// Set up for this project folder only.
     folder: Option<String>,
+    /// HuddlePane's own server ([`McpServer::huddle`]), not one of the user's.
+    own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +130,31 @@ impl McpServer {
     /// Runs on this computer, so it may drive a program that only one bot can
     /// use at a time.
     pub fn is_program(&self) -> bool {
-        self.def["url"].is_null()
+        self.def["url"].is_null() && !self.own
+    }
+
+    /// HuddlePane's own server, `agentdeck --jobs-mcp` (see [`super::jobs`]):
+    /// it runs long Blender work in a Blender of its own. It drives no program
+    /// that others use, so it never waits for a turn.
+    pub fn huddle() -> Option<Self> {
+        let exe = std::env::current_exe().ok()?;
+        let def = json!({"command": exe.to_string_lossy(), "args": ["--jobs-mcp"]});
+        Some(Self {
+            name: super::jobs::SERVER_NAME.to_string(),
+            def: clean(&def)?,
+            folder: None,
+            own: true,
+        })
+    }
+
+    /// HuddlePane's own server, made by [`McpServer::huddle`].
+    pub fn is_huddle(&self) -> bool {
+        self.own
+    }
+
+    /// Drives Blender, by its name.
+    pub fn is_blender(&self) -> bool {
+        !self.own && self.name.to_lowercase().contains("blender")
     }
 
     /// Program or host, to tell servers apart.
@@ -210,6 +236,7 @@ impl Toolbox {
                         name: name.clone(),
                         def,
                         folder: folder.map(str::to_string),
+                        own: false,
                     });
                 }
             }
@@ -506,6 +533,7 @@ pub mod tests {
                 name: "x".into(),
                 def: clean(&def).unwrap(),
                 folder: None,
+                own: false,
             };
             server.codex_args()
         };
@@ -522,6 +550,24 @@ pub mod tests {
         assert!(args(json!({"command": "a'b"})).is_none());
         assert!(args(json!({"command": "a", "env": {"K": "v"}})).is_none());
         assert!(args(json!({"url": "http://x/?a=1&b=2"})).is_none());
+    }
+
+    #[test]
+    fn huddle_is_no_program_to_take_turns_in() {
+        let huddle = McpServer::huddle().unwrap();
+        assert_eq!(huddle.name, "huddle");
+        assert!(huddle.is_huddle() && !huddle.is_program() && !huddle.is_blender());
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(huddle.def["command"], *exe.to_string_lossy());
+        assert_eq!(huddle.def["args"], json!(["--jobs-mcp"]));
+        let args = huddle.codex_args().unwrap();
+        assert_eq!(args[3], "mcp_servers.huddle.args=['--jobs-mcp']");
+
+        let home = TempDir::new();
+        fill(home.path());
+        let blender = Toolbox::find(home.path()).pick(&["mcp:blender".into()]);
+        let blender = &blender.unwrap().servers[0];
+        assert!(blender.is_program() && blender.is_blender());
     }
 
     #[test]

@@ -33,8 +33,9 @@ use super::chat_tasks::{self as tasks, Report, Task, TaskChange, TaskState};
 use super::config::AppPaths;
 use super::error::{AppError, AppResult, ErrorCode};
 use super::fsutil;
+use super::jobs;
 use super::profile::{AgentKind, Profile, ProfileStore};
-use super::tools::{BotTools, Toolbox};
+use super::tools::{BotTools, McpServer, Toolbox};
 
 /// Bot replies in a row (without a user message) before a chat pauses.
 pub const MAX_AUTO_REPLIES: usize = 10;
@@ -767,6 +768,21 @@ fn system_prompt(
              answered; when one fails, say so.\n",
             names.join(", ")
         ));
+    }
+    if tools.servers.iter().any(McpServer::is_blender) {
+        s.push_str(
+            "- Python you run in Blender (execute_blender_code) runs in the Blender the User has \
+             open, which freezes until it is done. Use it only for quick steps that take seconds. \
+             Never sleep, wait or poll in it, and never start other programs from it.\n",
+        );
+        if tools.servers.iter().any(McpServer::is_huddle) {
+            s.push_str(
+                "- For long work (builds, renders, checks of big files) write a Python script to \
+                 a file, run it with start_background_blender, then use wait_for_job. A \
+                 background job works on its own copy of a file: do not let it save over the \
+                 file open in the User's Blender unless the User asked for it.\n",
+            );
+        }
     }
     if !tools.skills.is_empty() {
         let codex = *agent == AgentKind::Codex;
@@ -2194,7 +2210,7 @@ impl ChatService {
                 cwd.display()
             )));
         }
-        let tools = Toolbox::find(&self.inner.home)
+        let mut tools = Toolbox::find(&self.inner.home)
             .pick(&bot.tools)
             .map_err(|t| {
                 TurnError::Failed(format!(
@@ -2203,6 +2219,15 @@ impl ChatService {
                     bot.name
                 ))
             })?;
+        // Long Blender work goes to a Blender of its own, so the one the user
+        // has open does not freeze.
+        if tools.servers.iter().any(McpServer::is_blender)
+            && !tools.servers.iter().any(|s| s.name == jobs::SERVER_NAME)
+            && let Some(huddle) = McpServer::huddle()
+            && (profile.agent != AgentKind::Codex || huddle.codex_args().is_some())
+        {
+            tools.servers.push(huddle);
+        }
         let others: Vec<&Bot> = file
             .members
             .iter()

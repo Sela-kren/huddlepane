@@ -154,6 +154,16 @@ describe('steps', () => {
       'Used my_server: list all Cube',
     );
     expect(stepLabel(step('mcp__blender', ''))).toBe('Used blender');
+    const job = step('mcp__huddle__start_background_blender', '');
+    expect(stepLabel(job, true)).toBe('Starting a background Blender');
+    expect(stepLabel(job)).toBe('Started a background Blender');
+    expect(stepLabel({ ...job, failed: true })).toBe('Could not start a background Blender');
+    expect(stepLabel(step('mcp__huddle__wait_for_job', ''))).toBe(
+      'Waited for the background Blender',
+    );
+    expect(stepLabel(step('mcp__huddle__wait_for_job', ''), true)).toBe(
+      'Waiting for the background Blender',
+    );
 
     const skill = step('Skill', 'blender-3d:blender-3d');
     expect(stepLabel(skill, true)).toBe('Reading the skill blender-3d');

@@ -606,6 +606,16 @@ mod tests {
         );
         assert!(args.contains("--tools Read,Glob,Grep --"), "{args}");
         assert!(args.contains("--disable-slash-commands"));
+        assert!(!args.contains("--allowedTools"), "{args}");
+
+        // HuddlePane's own server needs no turn, so nobody is asked.
+        let mut both = pick("mcp:blender");
+        both.tools
+            .servers
+            .push(crate::core::tools::McpServer::huddle().unwrap());
+        let args = claude_args(&both).join(" ");
+        assert!(args.contains("--allowedTools mcp__huddle --"), "{args}");
+        assert!(args.contains("--permission-prompts host"), "{args}");
 
         let skill = pick("skill:blender-3d");
         let args = claude_args(&skill).join(" ");

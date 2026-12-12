@@ -88,8 +88,38 @@ export function stepIcon(step: BotStep): string {
   return step.tool === 'Skill' ? 'book' : ICONS[verbOf(step.tool)];
 }
 
+/** HuddlePane's own tools, in words: while it runs, once it is over, failed. */
+const HUDDLE = new Map<string, readonly [string, string, string]>([
+  [
+    'mcp__huddle__start_background_blender',
+    [
+      'Starting a background Blender',
+      'Started a background Blender',
+      'Could not start a background Blender',
+    ],
+  ],
+  [
+    'mcp__huddle__wait_for_job',
+    [
+      'Waiting for the background Blender',
+      'Waited for the background Blender',
+      'Could not wait for the background Blender',
+    ],
+  ],
+  [
+    'mcp__huddle__list_jobs',
+    [
+      'Looking at the background Blenders',
+      'Looked at the background Blenders',
+      'Could not look at the background Blenders',
+    ],
+  ],
+]);
+
 /** One step: `Reading src/a.ts`, or `Read src/a.ts` once it is over. */
 export function stepLabel(step: BotStep, now = false): string {
+  const own = HUDDLE.get(step.tool);
+  if (own && !step.missing) return own[step.failed ? 2 : now ? 0 : 1];
   // A skill is a text that the bot reads.
   const verb = step.tool === 'Skill' ? 'read' : verbOf(step.tool);
   const what = usedName(step);

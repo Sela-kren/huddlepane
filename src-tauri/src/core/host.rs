@@ -706,7 +706,10 @@ impl HostState {
             program: spec.program.clone(),
             args: spec.args.clone(),
             env: spec.env.clone(),
-            env_remove: Vec::new(),
+            env_remove: super::launch::PARENT_AGENT_ENV
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             cwd: spec.cwd.clone().into(),
             size: PtySize {
                 cols: spec.cols,
@@ -1470,6 +1473,12 @@ mod tests {
             HostMsg::Ok { req_id: 1 }
         );
         assert_eq!(pty.spawns()[0].program, "prog");
+        // A Claude Code that started HuddlePane must not leak into sessions.
+        assert!(
+            pty.spawns()[0]
+                .env_remove
+                .contains(&"CLAUDECODE".to_string())
+        );
         assert_eq!(
             pty.spawns()[0].size,
             PtySize {

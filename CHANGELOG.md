@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A shorter task list: finished tasks fold into one line ("20 done · 3 waiting for your OK") that opens on a click, and long tasks show three lines until you click them.
 - Talk to a bot directly: each card in the Team panel has a terminal button. It opens Claude Code or Codex below the chat, with the bot's account, folder, role, model and effort, going on from a copy of what the bot remembers, so the chat is not changed. A second click shows the same terminal, and closing its tab stops it to free memory. A settings button next to it opens Edit Bot.
 - Use the logins you already have: on first start HuddlePane offers the Claude Code, Codex and Gemini CLI logins found on the computer. They are used where they are, so login, history and settings are kept and nothing is copied. Also under Accounts, Use Existing Accounts.
 - Agent chat: make bots from your Claude Code accounts and let them talk, one to one or in a group. In a group, `@Name` or `@all` picks who answers and bots can hand work to each other. Bots remember the conversation, can read the chat's project folder but not change files (unless you allow it) or run commands, and pause after 10 replies in a row. Stop and Continue at any time.
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Send pictures to bots: paste, drop or attach them.
 - Chat bots can search the web, and run commands that you allow one by one. Both are off by default.
 - Bots that share a program, such as Blender, take turns in it.
+- Bots with Blender run long work, such as builds and renders, in a Blender of their own in the background and wait for it there, so the Blender you have open no longer freezes. At most 3 run at once, and two never work on the same file.
 - Pick a model and effort for each bot (for Claude: Fable, Opus, Sonnet or Haiku; for Codex: the models your Codex offers). They show next to the bot's name. Make a Copy of a bot to try the same bot with another model.
 - A chat can delete its pictures and bot files after a number of days. Deleting a chat now also removes its bot files, and deleted chats leave the trash after 30 days.
 - Commands in chats: type `/` for `/compact`, `/clear`, `/stop`, `/continue` and more.

@@ -760,7 +760,14 @@ fn a_bot_gets_the_tools_ticked_for_it() {
     let told = |i: usize| std::fs::read_to_string(&turns[i].1.system_file).unwrap();
     assert_eq!(turns[0].1.tools.servers[0].name, "blender");
     assert_eq!(turns[0].1.tools.skills[0].name, "blender-3d");
-    assert!(told(0).contains("MCP servers: blender"));
+    assert!(told(0).contains("MCP servers: blender, huddle."));
+    // Long Blender work goes to a Blender of its own, with no turn to take.
+    let huddle = &turns[0].1.tools.servers[1];
+    assert!(huddle.is_huddle() && !huddle.is_program());
+    assert_eq!(turns[0].1.tools.servers.len(), 2);
+    assert!(told(0).contains("Never sleep, wait or poll in it"));
+    assert!(told(0).contains("run it with start_background_blender, then use wait_for_job"));
+    assert!(!told(1).contains("start_background_blender"));
     let room = turns[0].1.room.as_deref().unwrap();
     assert!(room.is_dir() && told(0).contains(&*room.to_string_lossy()));
     assert!(turns[1].1.room.is_none());
@@ -768,6 +775,28 @@ fn a_bot_gets_the_tools_ticked_for_it() {
     assert_eq!(turns[1].1.tools, Default::default());
     assert!(told(1).contains("It can use: blender, blender-3d."));
     assert_eq!(f.reloaded().bots_list(), f.svc.bots_list());
+
+    // A bot without Blender does not get it.
+    let web = f
+        .svc
+        .bot_save(
+            None,
+            "Wb",
+            "",
+            "work",
+            BotRights::default(),
+            &["mcp:web".to_string()],
+            &BotModel::default(),
+        )
+        .unwrap();
+    let solo = f.chat(ChatKind::Direct, &[&web]);
+    f.send(&solo, "hi");
+    let turns = f.script.turns();
+    let last = &turns.last().unwrap().1;
+    let names: Vec<&str> = last.tools.servers.iter().map(|s| &*s.name).collect();
+    assert_eq!(names, ["web"]);
+    let told = std::fs::read_to_string(&last.system_file).unwrap();
+    assert!(!told.contains("execute_blender_code") && !told.contains("huddle"));
 
     // The server was removed from the computer since.
     std::fs::remove_file(f.paths.root.join("user/.claude.json")).unwrap();

@@ -21,6 +21,7 @@ pub mod fsutil;
 pub mod hook;
 pub mod host;
 pub mod host_client;
+pub mod jobs;
 pub mod launch;
 pub mod profile;
 pub mod pty;

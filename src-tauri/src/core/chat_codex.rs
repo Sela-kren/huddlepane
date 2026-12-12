@@ -113,6 +113,16 @@ fn codex_args(turn: &BotTurn) -> Vec<String> {
             "mcp_servers.{}.default_tools_approval_mode=approve",
             server.name
         ));
+        if server.is_huddle() {
+            // Its waits take up to 5 minutes; Codex gives up on a tool after
+            // 60 s by default. And Codex passes only some variables on.
+            for set in [
+                "tool_timeout_sec=360",
+                "env_vars=['BLENDER_PATH','AGENTDECK_HOME']",
+            ] {
+                args.extend(["-c".into(), format!("mcp_servers.{}.{set}", server.name)]);
+            }
+        }
     }
     args.push("-".into());
     args
@@ -314,6 +324,7 @@ mod tests {
     use super::*;
     use crate::core::profile::Profile;
     use crate::core::testutil::TempDir;
+    use crate::core::tools::McpServer;
     use serde_json::json;
 
     fn turn(resume: bool, files: bool) -> BotTurn {
@@ -417,6 +428,22 @@ mod tests {
         assert!(server.contains("--disable shell_tool"));
         // To read a skill it needs its file tools.
         assert!(!args("skill:blender-3d").contains("--disable shell_tool"));
+        assert!(!server.contains("tool_timeout_sec"));
+
+        // HuddlePane's own server may wait longer than Codex's usual minute.
+        let mut t = turn(false, false);
+        t.tools.servers.push(McpServer::huddle().unwrap());
+        let huddle = codex_args(&t).join(" ");
+        assert!(
+            huddle.contains("-c mcp_servers.huddle.command='"),
+            "{huddle}"
+        );
+        assert!(huddle.contains("-c mcp_servers.huddle.args=['--jobs-mcp']"));
+        assert!(huddle.contains("-c mcp_servers.huddle.default_tools_approval_mode=approve"));
+        assert!(huddle.contains("-c mcp_servers.huddle.tool_timeout_sec=360"));
+        assert!(
+            huddle.contains("-c mcp_servers.huddle.env_vars=['BLENDER_PATH','AGENTDECK_HOME']")
+        );
 
         let mut s = Stream::default();
         s.item(

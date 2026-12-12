@@ -4,6 +4,8 @@
 //! - [`run`]: the GUI.
 //! - [`run_host_cli`]: `agentdeck --host`, the native session host daemon.
 //! - [`run_hook_cli`]: `agentdeck hook <event>`, the Claude Code hook handler.
+//! - [`run_jobs_mcp`]: `agentdeck --jobs-mcp`, the MCP server that runs long
+//!   Blender work for chat bots, and [`run_jobs_keep`], which watches one job.
 
 pub mod commands;
 pub mod core;
@@ -291,4 +293,26 @@ pub fn run_hook_cli(event: Option<&str>) -> i32 {
         eprintln!("agentdeck hook: {err}");
     }
     0
+}
+
+/// `agentdeck --jobs-mcp`: HuddlePane's own MCP server for chat bots, on
+/// stdin and stdout. Returns the process exit code. Never prints anything
+/// else to stdout, which is the protocol.
+pub fn run_jobs_mcp() -> i32 {
+    match AppPaths::resolve() {
+        Ok(paths) => crate::core::jobs::run_server(paths.root.join("jobs")),
+        Err(err) => {
+            eprintln!("agentdeck --jobs-mcp: {err}");
+            1
+        }
+    }
+}
+
+/// `agentdeck --jobs-keep <dir>`: run the background job in `dir` until it
+/// ends. Started by [`run_jobs_mcp`].
+pub fn run_jobs_keep(dir: Option<std::ffi::OsString>) -> i32 {
+    match dir {
+        Some(dir) => crate::core::jobs::keep(std::path::Path::new(&dir)),
+        None => 1,
+    }
 }

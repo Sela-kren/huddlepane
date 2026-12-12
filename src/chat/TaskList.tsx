@@ -7,7 +7,7 @@ import type { Bot, ChatDetail, ChatTask, ChatTaskState } from '../ipc/types';
 import { useUiStore, type MenuEntry } from '../stores/ui';
 import { BotBadge } from './parts';
 import { PictureButton } from './PictureTiles';
-import { blockedBy, isStuck, needsReview, taskLine } from './tasks';
+import { blockedBy, doneLine, isStuck, needsReview, splitTasks, taskLine } from './tasks';
 
 const STATES: Record<ChatTaskState, { label: string; icon: string }> = {
   todo: { label: 'To do', icon: 'circle-large-outline' },
@@ -27,8 +27,23 @@ export function TaskList({
   onPlan: () => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
+  const doneId = useId();
   const { tasks } = chat;
+  const { done, open } = splitTasks(tasks);
+  const folded = doneLine(done);
+  const row = (t: ChatTask, compact: boolean) => (
+    <TaskRow
+      key={t.id}
+      chatId={chat.id}
+      task={t}
+      tasks={tasks}
+      bots={bots}
+      stuck={isStuck(t, chat)}
+      compact={compact}
+    />
+  );
   const stopAdding = () => {
     setAdding(false);
     // The button is back after this render.
@@ -43,20 +58,28 @@ export function TaskList({
       {tasks.length === 0 && !adding && (
         <p className="tasks-empty">Ask the first bot to plan the work, or add a task.</p>
       )}
-      {tasks.length > 0 && (
-        <ul className="task-list">
-          {tasks.map((t) => (
-            <TaskRow
-              key={t.id}
-              chatId={chat.id}
-              task={t}
-              tasks={tasks}
-              bots={bots}
-              stuck={isStuck(t, chat)}
-            />
-          ))}
-        </ul>
+      {done.length > 0 && (
+        <>
+          <button
+            type="button"
+            className="tasks-done-toggle"
+            aria-expanded={showDone}
+            aria-controls={doneId}
+            onClick={() => setShowDone(!showDone)}
+          >
+            <Codicon name={showDone ? 'chevron-down' : 'chevron-right'} />
+            <Codicon name="pass-filled" className="tasks-done-icon" />
+            <span>{folded.count}</span>
+            {folded.waiting && <span className="tasks-waiting">· {folded.waiting}</span>}
+          </button>
+          {showDone && (
+            <ul className="task-list done-list" id={doneId}>
+              {done.map((t) => row(t, true))}
+            </ul>
+          )}
+        </>
       )}
+      {open.length > 0 && <ul className="task-list">{open.map((t) => row(t, false))}</ul>}
       {adding ? (
         <AddTask chatId={chat.id} bots={bots} onClose={stopAdding} />
       ) : (
@@ -87,6 +110,7 @@ function TaskRow({
   tasks,
   bots,
   stuck,
+  compact,
 }: {
   chatId: string;
   task: ChatTask;
@@ -94,8 +118,13 @@ function TaskRow({
   bots: readonly Bot[];
   /** Its bot stopped without saying it is done. */
   stuck: boolean;
+  /** One line until it is opened: a finished task. */
+  compact: boolean;
 }) {
   const [asking, setAsking] = useState(false);
+  // A compact row opens fully; a long title is cut to a few lines until clicked.
+  const [open, setOpen] = useState(false);
+  const full = !compact || open;
   const [busy, setBusy] = useState(false);
   const bot = bots.find((b) => b.id === task.botId);
   const blocked = blockedBy(task, tasks);
@@ -120,7 +149,7 @@ function TaskRow({
   ];
 
   return (
-    <li className={`task ${task.state}`}>
+    <li className={`task ${task.state}${full ? '' : ' compact'}`}>
       <span className="task-state" role="img" aria-label={state} title={state}>
         <Codicon
           name={task.approved ? 'verified-filled' : stuck ? 'debug-pause' : icon}
@@ -128,10 +157,16 @@ function TaskRow({
         />
       </span>
       <div className="task-main">
-        <div className="task-title">
+        <button
+          type="button"
+          className={`task-title${open ? ' open' : ''}`}
+          aria-expanded={open}
+          title={open ? undefined : task.title}
+          onClick={() => setOpen(!open)}
+        >
           <span className="task-number">{task.id}</span> {task.title}
-        </div>
-        {(bot || blocked.length > 0 || task.approved) && (
+        </button>
+        {full && (bot || blocked.length > 0 || task.approved) && (
           <div className="task-info">
             {bot && (
               <>
@@ -143,7 +178,7 @@ function TaskRow({
             {task.approved && <span>looks good</span>}
           </div>
         )}
-        {picture && (
+        {full && picture && (
           <div className="task-picture">
             <PictureButton
               chatId={chatId}
@@ -152,7 +187,7 @@ function TaskRow({
             />
           </div>
         )}
-        {needsReview(task) && !asking && (
+        {full && needsReview(task) && !asking && (
           <div className="task-review">
             <button
               type="button"
