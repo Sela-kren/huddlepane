@@ -1483,6 +1483,10 @@ button.status-item.remote:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tool-list {
+  max-height: 260px;
+  margin-top: 8px;
+}
 .machine-check {
   margin: 0 0 12px;
   padding: 8px 10px;

@@ -6,6 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::core::EnvInfo;
 use crate::core::error::{AppError, ErrorCode};
+use crate::core::tools::ToolInfo;
 use crate::core::worktree::GitInfo;
 
 use super::{CoreState, blocking};
@@ -92,4 +93,10 @@ mod tests {
         assert!(!super::is_web_url("C:\\Windows\\notepad.exe"));
         assert!(!super::is_web_url("javascript:alert(1)"));
     }
+}
+
+/// The MCP servers and skills set up on this computer.
+#[tauri::command]
+pub async fn tools_list(core: CoreState<'_>) -> Result<Vec<ToolInfo>, AppError> {
+    blocking(&core, |c| Ok(c.tools_list())).await
 }

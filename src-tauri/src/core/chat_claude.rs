@@ -1,48 +1,36 @@
 //! [`BotRunner`] for Claude Code: one `claude -p` process per turn.
 //!
 //! The prompt goes in on stdin and the reply comes back as JSON lines while it
-//! is written ([`Stream`]), so the chat never depends on terminal output. `--restricted` removes the tools that
-//! run commands, ignores the project's own settings and hooks, and confines
+//! is written ([`Stream`]), so the chat never depends on terminal output.
+//! `--restricted` removes the tools that run commands, ignores the project's own settings and hooks, and confines
 //! the file tools to the chat's folder; `--tools` leaves only reading and
 //! searching; `--permission-prompts none` denies anything that would ask.
+//!
+//! A bot that may run commands or open web pages, or that shares a program
+//! with other bots, asks instead: Claude prints a `can_use_tool` request, and
+//! [`TurnHost::decide`] answers it on stdin. Claude itself allows commands that
+//! only read in the chat's folder.
 //!
 //! A bot that may change files also gets Edit and Write. `--permission-mode
 //! acceptEdits` approves them, except on the paths Claude Code protects, where
 //! it asks, which here means no. A settings file ([`edit_rules`]) denies more.
 
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
 
-use super::chat::{BotRunner, BotStep, BotTurn, LiveTurn, TurnError};
+use super::chat::{
+    BotRunner, BotStep, BotTurn, LiveTurn, Reply, ToolAsk, TurnError, TurnHost, Verdict,
+};
+use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS, Want};
+use super::error::AppError;
 use super::fsutil;
-use super::launch;
-use super::profile::{AgentKind, CONFIG_ENV};
+use super::profile::AgentKind;
 use super::runner::CommandRunner;
-
-/// Longest a single reply may take.
-const TURN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// How often the growing reply is reported.
-const POLL: Duration = Duration::from_millis(60);
-/// Most steps kept of one turn.
-const MAX_STEPS: usize = 60;
-const MAX_TARGET_CHARS: usize = 160;
-
-/// Inherited variables that would tie the bot to another Claude or HuddlePane
-/// session (HuddlePane itself may have been started from one).
-const UNSET: &[&str] = &[
-    "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_SESSION_ID",
-    "AGENTDECK_SESSION",
-    "AGENTDECK_NAME",
-    "AGENTDECK_PROFILE",
-];
+use super::tools::{McpServer, Skill, write_mcp_config};
 
 /// What a bot may never change, at any depth of the chat's folder: files that
 /// run code by themselves, or that steer or unlock an agent later. Claude Code
@@ -68,8 +56,19 @@ const LOCKED: &[&str] = &[
 
 /// Claude Code settings for a bot that may change files. An `Edit` rule covers
 /// every tool that writes.
-fn edit_rules() -> Value {
-    let deny: Vec<String> = LOCKED.iter().map(|p| format!("Edit({p})")).collect();
+fn edit_rules(skills: &[Skill], images: &Path) -> Value {
+    let mut deny: Vec<String> = LOCKED.iter().map(|p| format!("Edit({p})")).collect();
+    // The bot may read its skills and the chat's pictures, and only that. `//`
+    // starts an absolute path.
+    let dirs = skills.iter().map(|s| &*s.dir).chain([images]);
+    deny.extend(dirs.map(|dir| {
+        let dir = dir.to_string_lossy().replace('\\', "/");
+        let dir = match dir.split_once(":/") {
+            Some((drive, rest)) => format!("/{}/{rest}", drive.to_lowercase()),
+            None => dir,
+        };
+        format!("Edit(/{dir}/**)")
+    }));
     json!({
         "permissions": {
             "deny": deny,
@@ -83,6 +82,11 @@ fn rules_file(turn: &BotTurn) -> PathBuf {
     turn.system_file.with_extension("rules.json")
 }
 
+/// Where a turn's MCP servers are written.
+fn mcp_file(turn: &BotTurn) -> PathBuf {
+    turn.system_file.with_extension("mcp.json")
+}
+
 pub struct ClaudeBotRunner {
     runner: Arc<dyn CommandRunner>,
 }
@@ -93,8 +97,29 @@ impl ClaudeBotRunner {
     }
 }
 
+/// The turn needs answers on the way.
+fn asks(turn: &BotTurn) -> bool {
+    turn.run || turn.search || turn.tools.servers.iter().any(McpServer::is_program)
+}
+
 /// Arguments of a turn. None of them carries chat text.
 fn claude_args(turn: &BotTurn) -> Vec<String> {
+    let skills = &turn.tools.skills;
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let mut tools = vec!["Read", "Glob", "Grep"];
+    if turn.edit {
+        tools.extend(["Edit", "Write"]);
+    }
+    if !skills.is_empty() {
+        tools.push("Skill");
+    }
+    if turn.run {
+        tools.extend(["Bash", "PowerShell"]);
+    }
+    if turn.search {
+        tools.extend(["WebSearch", "WebFetch"]);
+    }
+    let tools = tools.join(",");
     let mut args: Vec<String> = [
         "-p",
         "--output-format",
@@ -103,24 +128,76 @@ fn claude_args(turn: &BotTurn) -> Vec<String> {
         "--include-partial-messages",
         "--restricted",
         "--tools",
-        if turn.edit {
-            "Read,Glob,Grep,Edit,Write"
-        } else {
-            "Read,Glob,Grep"
-        },
+        &tools,
         "--strict-mcp-config",
-        "--disable-slash-commands",
         "--permission-prompts",
-        "none",
+        if asks(turn) { "host" } else { "none" },
     ]
     .map(str::to_string)
     .to_vec();
+    if asks(turn) {
+        args.extend(
+            [
+                "--permission-prompt-tool",
+                "stdio",
+                "--input-format",
+                "stream-json",
+            ]
+            .map(str::to_string),
+        );
+    }
+    if skills.is_empty() {
+        args.push("--disable-slash-commands".into());
+    }
+    for skill in skills {
+        // The first loads the skill, the second lets the bot open its files.
+        args.extend(["--plugin-dir".into(), path(&skill.dir)]);
+        args.extend(["--add-dir".into(), path(&skill.dir)]);
+    }
+    if let Some(room) = &turn.room {
+        // With the pictures of the other bots, which are next to it.
+        args.extend(["--add-dir".into(), path(room.parent().unwrap_or(room))]);
+    }
+    if turn.images.is_dir() {
+        args.extend(["--add-dir".into(), path(&turn.images)]);
+    }
+    let servers = &turn.tools.servers;
+    if !servers.is_empty() {
+        args.extend(["--mcp-config".into(), path(&mcp_file(turn))]);
+    }
+    let mut allowed: Vec<String> = servers
+        .iter()
+        .filter(|s| !s.is_program()) // Those ask, to take turns.
+        .map(|s| format!("mcp__{}", s.name))
+        .collect();
+    if !skills.is_empty() {
+        allowed.push("Skill".into());
+    }
+    if turn.search {
+        allowed.push("WebSearch".into());
+    }
+    if turn.edit && turn.run {
+        // And not the mode `acceptEdits`, which also lets it move and delete
+        // files with commands.
+        allowed.push("Edit(**)".into());
+    }
+    if !allowed.is_empty() {
+        args.extend(["--allowedTools".into(), allowed.join(",")]);
+    }
     if turn.edit {
-        args.extend(["--permission-mode", "acceptEdits", "--settings"].map(str::to_string));
-        args.push(rules_file(turn).to_string_lossy().into_owned());
+        if !turn.run {
+            args.extend(["--permission-mode", "acceptEdits"].map(str::to_string));
+        }
+        args.extend(["--settings".into(), path(&rules_file(turn))]);
+    }
+    if let Some(model) = &turn.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(effort) = &turn.effort {
+        args.extend(["--effort".into(), effort.clone()]);
     }
     args.push("--append-system-prompt-file".into());
-    args.push(turn.system_file.to_string_lossy().into_owned());
+    args.push(path(&turn.system_file));
     args.push(
         if turn.resume {
             "--resume"
@@ -175,41 +252,14 @@ fn parse_reply(stdout: &str, stderr: &str, account: &str) -> Result<String, Turn
     ))
 }
 
-/// Kill the process and, on Windows, what it started (`claude` may be a
-/// `.cmd` shim running under cmd.exe).
-fn kill(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        no_window(&mut cmd);
-        let _ = cmd.status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// Do not flash a console window (the GUI has none).
-fn no_window(cmd: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = cmd;
-}
-
 /// Follows the JSON lines Claude prints during a turn.
 #[derive(Default)]
 struct Stream {
     live: LiveTurn,
     /// `live` changed since it was last reported.
     changed: bool,
+    /// Returned by tools and not picked up yet.
+    pictures: Vec<Vec<u8>>,
     /// Tool call ids, one per step.
     ids: Vec<String>,
     /// The next text starts a new message: it replaces the text so far.
@@ -218,10 +268,45 @@ struct Stream {
     result: String,
     /// Lines that are not JSON, such as warnings.
     other: String,
+    /// Not picked up yet.
+    wants: Vec<Want>,
+}
+
+impl Follow for Stream {
+    fn line(&mut self, line: &str, cwd: &Path) {
+        self.read(line, cwd);
+    }
+
+    fn news(&mut self) -> Option<LiveTurn> {
+        std::mem::take(&mut self.changed).then(|| self.live.clone())
+    }
+
+    fn pictures(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.pictures)
+    }
+
+    fn asks(&mut self) -> Vec<Want> {
+        std::mem::take(&mut self.wants)
+    }
+
+    fn answer(ask: &ToolAsk, verdict: &Verdict) -> String {
+        let response = match verdict {
+            Verdict::Allow => json!({"behavior": "allow", "updatedInput": ask.input}),
+            Verdict::Deny(why) => json!({"behavior": "deny", "message": why}),
+        };
+        let line = json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": ask.id, "response": response,
+        }});
+        format!("{line}\n")
+    }
+
+    fn finished(&self) -> bool {
+        !self.result.is_empty()
+    }
 }
 
 impl Stream {
-    fn line(&mut self, line: &str, cwd: &Path) {
+    fn read(&mut self, line: &str, cwd: &Path) {
         let line = line.trim();
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             if !line.is_empty() && self.other.len() < 4000 {
@@ -233,6 +318,18 @@ impl Stream {
         match v["type"].as_str().unwrap_or_default() {
             "result" => self.result = line.to_string(),
             "stream_event" => self.event(&v["event"]),
+            "control_request" if v["request"]["subtype"] == "can_use_tool" => {
+                let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+                self.wants.push(Want::Use(ToolAsk {
+                    id: text(&v["request_id"]),
+                    tool: text(&v["request"]["tool_name"]),
+                    input: v["request"]["input"].clone(),
+                }));
+            }
+            "control_cancel_request" => {
+                let id = v["request_id"].as_str().unwrap_or_default();
+                self.wants.push(Want::Drop(id.to_string()));
+            }
             "assistant" => {
                 for c in blocks(&v) {
                     if c["type"] == "tool_use" {
@@ -242,8 +339,14 @@ impl Stream {
             }
             "user" => {
                 for c in blocks(&v) {
-                    if c["type"] == "tool_result" && c["is_error"] == true {
-                        self.failed(c["tool_use_id"].as_str().unwrap_or_default());
+                    if c["type"] != "tool_result" {
+                        continue;
+                    }
+                    let id = c["tool_use_id"].as_str().unwrap_or_default();
+                    if c["is_error"] == true {
+                        self.failed(id, &c["content"].to_string());
+                    } else {
+                        self.keep_pictures(id, &c["content"]);
                     }
                 }
             }
@@ -274,7 +377,16 @@ impl Stream {
             return;
         }
         let input = &call["input"];
-        let target = ["file_path", "pattern", "path"]
+        let keys = [
+            "file_path",
+            "pattern",
+            "path",
+            "skill",
+            "command",
+            "query",
+            "url",
+        ];
+        let target = keys
             .iter()
             .find_map(|k| input[*k].as_str())
             .unwrap_or_default();
@@ -287,13 +399,36 @@ impl Stream {
             tool: call["name"].as_str().unwrap_or("Tool").to_string(),
             target: inside.chars().take(MAX_TARGET_CHARS).collect(),
             failed: false,
+            missing: false,
         });
         self.changed = true;
     }
 
-    fn failed(&mut self, id: &str) {
+    /// Pictures an MCP tool returned. Those the bot only opened to look at
+    /// are not new.
+    fn keep_pictures(&mut self, id: &str, content: &Value) {
+        let Some(i) = self.ids.iter().position(|x| x == id) else {
+            return;
+        };
+        if !self.live.steps[i].tool.starts_with("mcp__") {
+            return;
+        }
+        for part in content.as_array().into_iter().flatten() {
+            if part["type"] == "image"
+                && let Some(data) = part["source"]["data"].as_str()
+                && let Ok(bytes) = BASE64_STANDARD.decode(data)
+            {
+                self.pictures.push(bytes);
+            }
+        }
+    }
+
+    fn failed(&mut self, id: &str, why: &str) {
         if let Some(i) = self.ids.iter().position(|x| x == id) {
-            self.live.steps[i].failed = true;
+            let step = &mut self.live.steps[i];
+            let looks = matches!(&*step.tool, "Read" | "Glob" | "Grep");
+            step.missing = looks && why.contains("does not exist");
+            step.failed = !step.missing;
             self.changed = true;
         }
     }
@@ -311,117 +446,42 @@ fn blocks(line: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-fn read_all(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = from.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
-}
-
 impl BotRunner for ClaudeBotRunner {
     fn reply(
         &self,
         turn: &BotTurn,
         cancel: &AtomicBool,
-        live: &dyn Fn(&LiveTurn),
-    ) -> Result<String, TurnError> {
-        let claude = self.runner.which("claude").ok_or_else(|| {
-            TurnError::Failed(format!(
-                "\"claude\" was not found on PATH. {}",
-                launch::install_hint(&AgentKind::Claude)
-            ))
-        })?;
+        host: &dyn TurnHost,
+    ) -> Result<Reply, TurnError> {
+        let failed = |e: AppError| TurnError::Failed(e.message);
         if turn.edit {
-            fsutil::write_json(&rules_file(turn), &edit_rules())
-                .map_err(|e| TurnError::Failed(e.message))?;
+            fsutil::write_json(
+                &rules_file(turn),
+                &edit_rules(&turn.tools.skills, &turn.images),
+            )
+            .map_err(failed)?;
         }
-        let start = launch::wrap_for_platform(&claude, claude_args(turn));
-        let mut cmd = Command::new(&start.program);
-        cmd.args(&start.args)
-            .current_dir(&turn.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for name in UNSET {
-            cmd.env_remove(name);
+        let cmd =
+            chat_process::command(&*self.runner, &AgentKind::Claude, claude_args(turn), turn)?;
+        let servers = &turn.tools.servers;
+        if !servers.is_empty() {
+            write_mcp_config(&mcp_file(turn), servers).map_err(failed)?;
         }
-        if std::env::var_os("AGENTDECK_SESSION").is_some() {
-            for name in CONFIG_ENV {
-                cmd.env_remove(name);
+        let timeout = chat_process::turn_timeout(turn);
+        let ask = asks(turn);
+        let prompt = match ask {
+            true => {
+                let message = json!({"role": "user", "content": turn.prompt});
+                format!("{}\n", json!({"type": "user", "message": message}))
             }
-        }
-        cmd.envs(turn.profile.env());
-        no_window(&mut cmd);
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| TurnError::Failed(format!("Claude could not be started: {e}.")))?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            let prompt = turn.prompt.clone();
-            // Written from a thread: a full pipe must not block cancelling.
-            std::thread::spawn(move || {
-                let _ = stdin.write_all(prompt.as_bytes());
-            });
-        }
-        let stream = Arc::new(Mutex::new(Stream::default()));
-        let locked = || stream.lock().unwrap_or_else(PoisonError::into_inner);
-        let stdout = child.stdout.take().map(|out| {
-            let stream = Arc::clone(&stream);
-            let cwd = turn.cwd.clone();
-            std::thread::spawn(move || {
-                let mut out = BufReader::new(out);
-                let mut buf = Vec::new();
-                while matches!(out.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
-                    let line = String::from_utf8_lossy(&buf);
-                    stream
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .line(&line, &cwd);
-                    buf.clear();
-                }
-            })
-        });
-        let report = || {
-            let mut s = locked();
-            if std::mem::take(&mut s.changed) {
-                let now = s.live.clone();
-                drop(s);
-                live(&now);
-            }
+            false => turn.prompt.clone(),
         };
-        let stderr = child.stderr.take().map(read_all);
-
-        let deadline = Instant::now() + TURN_TIMEOUT;
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => {}
-                Err(e) => {
-                    kill(&mut child);
-                    return Err(TurnError::Failed(format!("Claude failed: {e}.")));
-                }
-            }
-            if cancel.load(Ordering::SeqCst) {
-                kill(&mut child);
-                return Err(TurnError::Cancelled);
-            }
-            if Instant::now() >= deadline {
-                kill(&mut child);
-                return Err(TurnError::Failed(
-                    "No reply after 10 minutes. Press Continue to try again.".into(),
-                ));
-            }
-            report();
-            std::thread::sleep(POLL);
+        let done = chat_process::talk::<Stream>(cmd, turn, &prompt, ask, timeout, cancel, host);
+        if !servers.is_empty() {
+            let _ = std::fs::remove_file(mcp_file(turn)); // It can hold keys.
         }
-        if let Some(h) = stdout {
-            let _ = h.join();
-        }
-        report();
-        let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
-        let stdout = locked().output();
-        parse_reply(&stdout, &stderr, &turn.profile.name)
+        let (stream, stderr) = done?;
+        parse_reply(&stream.output(), &stderr, &turn.profile.name).map(Reply::from)
     }
 }
 
@@ -429,6 +489,7 @@ impl BotRunner for ClaudeBotRunner {
 mod tests {
     use super::*;
     use crate::core::profile::Profile;
+    use crate::core::testutil::TempDir;
 
     fn turn(resume: bool) -> BotTurn {
         BotTurn {
@@ -444,7 +505,16 @@ mod tests {
             prompt: "secret prompt".into(),
             session_id: "sid".into(),
             resume,
+            files: true,
             edit: false,
+            run: false,
+            search: false,
+            pictures: Vec::new(),
+            model: None,
+            effort: None,
+            tools: Default::default(),
+            room: None,
+            images: "/images".into(),
         }
     }
 
@@ -453,7 +523,7 @@ mod tests {
         let read_only = |session: &str| {
             format!(
                 "-p --output-format stream-json --verbose --include-partial-messages --restricted --tools Read,Glob,Grep --strict-mcp-config \
-                 --disable-slash-commands --permission-prompts none \
+                 --permission-prompts none --disable-slash-commands \
                  --append-system-prompt-file /tmp/s.txt {session} sid"
             )
         };
@@ -477,7 +547,7 @@ mod tests {
             args.join(" "),
             format!(
                 "-p --output-format stream-json --verbose --include-partial-messages --restricted --tools Read,Glob,Grep,Edit,Write \
-                 --strict-mcp-config --disable-slash-commands --permission-prompts none \
+                 --strict-mcp-config --permission-prompts none --disable-slash-commands \
                  --permission-mode acceptEdits --settings {rules} \
                  --append-system-prompt-file /tmp/s.txt --session-id sid"
             )
@@ -485,8 +555,123 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_file_is_no_failure() {
+        for (tool, why, missing) in [
+            ("Grep", "Path does not exist: x.", true),
+            ("Read", "File does not exist.", true),
+            ("Read", "x is outside the folder", false),
+            ("Edit", "File does not exist.", false),
+        ] {
+            let mut s = Stream::default();
+            s.step(&json!({"id": "t1", "name": tool}), Path::new("/tmp"));
+            s.failed("t1", why);
+            let step = &s.live.steps[0];
+            assert_eq!((step.missing, step.failed), (missing, !missing), "{why}");
+        }
+    }
+
+    #[test]
+    fn keeps_pictures_of_mcp_tools() {
+        let mut s = Stream::default();
+        let mut feed = |v: Value| s.line(&v.to_string(), Path::new("/tmp"));
+        for (id, name) in [("m1", "mcp__blender__screenshot"), ("r1", "Read")] {
+            feed(json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": name, "input": {}}]}}));
+            feed(json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "content": [
+                    {"type": "text", "text": "here"},
+                    {"type": "image", "source": {"type": "base64",
+                        "media_type": "image/png", "data": "aGk="}}]}]}}));
+        }
+        assert_eq!(s.pictures(), [b"hi"]);
+        assert!(s.pictures().is_empty());
+    }
+
+    #[test]
+    fn bots_get_the_tools_that_were_ticked() {
+        let home = TempDir::new();
+        crate::core::tools::tests::fill(home.path());
+        let tools = crate::core::tools::Toolbox::find(home.path());
+        let pick = |id: &str| BotTurn {
+            tools: tools.pick(&[id.to_string()]).unwrap(),
+            room: id.starts_with("mcp").then(|| "/room/bot".into()),
+            ..turn(false)
+        };
+        let args = claude_args(&pick("mcp:blender")).join(" ");
+        assert!(args.contains("--strict-mcp-config"), "{args}");
+        assert!(args.contains("--add-dir /room "), "{args}");
+        assert!(
+            args.contains(".mcp.json --append") && args.contains("--permission-prompts host"),
+            "{args}"
+        );
+        assert!(args.contains("--tools Read,Glob,Grep --"), "{args}");
+        assert!(args.contains("--disable-slash-commands"));
+
+        let skill = pick("skill:blender-3d");
+        let args = claude_args(&skill).join(" ");
+        assert!(args.contains("--tools Read,Glob,Grep,Skill --"), "{args}");
+        assert!(args.contains("--plugin-dir") && args.contains("--add-dir"));
+        assert!(!args.contains("--disable-slash-commands") && !args.contains("--mcp-config"));
+        // It reads the skill, and cannot change it.
+        let rules = edit_rules(&skill.tools.skills, Path::new("/images")).to_string();
+        assert!(rules.contains("/.claude/skills/blender-3d/**)"), "{rules}");
+    }
+
+    #[test]
+    fn bots_ask_before_commands_and_pages() {
+        let ask = BotTurn {
+            run: true,
+            search: true,
+            ..turn(false)
+        };
+        let args = claude_args(&ask).join(" ");
+        for part in [
+            "--tools Read,Glob,Grep,Bash,PowerShell,WebSearch,WebFetch --",
+            "--permission-prompts host --permission-prompt-tool stdio --input-format stream-json",
+            "--allowedTools WebSearch --append",
+        ] {
+            assert!(args.contains(part), "{args}");
+        }
+        let edit = BotTurn { edit: true, ..ask };
+        let args = claude_args(&edit).join(" ");
+        assert!(
+            args.contains("--allowedTools WebSearch,Edit(**) --settings"),
+            "{args}"
+        );
+        assert!(!args.contains("acceptEdits"), "{args}");
+    }
+
+    #[test]
+    fn passes_questions_on() {
+        let mut s = Stream::default();
+        let mut line = |v: Value| s.read(&v.to_string(), Path::new("/tmp"));
+        line(
+            json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}),
+        );
+        line(json!({"type": "control_cancel_request", "request_id": "r1"}));
+        let wants = s.asks();
+        let [Want::Use(ask), Want::Drop(id)] = &wants[..] else {
+            panic!("{}", wants.len());
+        };
+        assert!(ask.tool == "Bash" && ask.id == "r1" && id == "r1");
+        let yes: Value = serde_json::from_str(&Stream::answer(ask, &Verdict::Allow)).unwrap();
+        assert_eq!(yes["response"]["request_id"], "r1");
+        assert_eq!(yes["response"]["response"]["behavior"], "allow");
+        assert_eq!(yes["response"]["response"]["updatedInput"]["command"], "ls");
+        let no = Stream::answer(ask, &Verdict::Deny("no".into()));
+        assert!(no.contains("\"deny\"") && no.ends_with('\n'));
+        assert!(!s.finished());
+        s.read(
+            r#"{"type":"result","is_error":false,"result":"x"}"#,
+            Path::new("/"),
+        );
+        assert!(s.finished());
+    }
+
+    #[test]
     fn edit_rules_lock_git_and_agent_files() {
-        let rules = edit_rules();
+        let rules = edit_rules(&[], Path::new("/images"));
         let permissions = &rules["permissions"];
         assert_eq!(permissions["blockWritesOutsideWorkingDirectories"], true);
         let deny = permissions["deny"].as_array().unwrap();
@@ -503,7 +688,7 @@ mod tests {
         let mut s = Stream::default();
         let mut feed = |v: Value| {
             s.line(&v.to_string(), &cwd);
-            std::mem::take(&mut s.changed).then(|| s.live.clone())
+            s.news()
         };
         let event = |e: Value| json!({"type": "stream_event", "event": e});
         let say = |t: &str| {
@@ -525,6 +710,7 @@ mod tests {
             tool: "Edit".into(),
             target: Path::new("src").join("a.ts").to_string_lossy().into_owned(),
             failed,
+            missing: false,
         };
         assert_eq!(feed(call.clone()).unwrap().steps, [step(false)]);
         assert!(feed(call).is_none(), "a step counts once");
@@ -578,5 +764,21 @@ mod tests {
         assert!(failed(limit, "").contains("hit your limit"));
         assert!(failed(r#"{"is_error":false,"result":""}"#, "").contains("empty reply"));
         assert!(failed("", "").contains("empty reply"));
+    }
+
+    #[test]
+    fn passes_the_model_and_effort() {
+        let picked = BotTurn {
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            ..turn(false)
+        };
+        assert!(
+            claude_args(&picked)
+                .join(" ")
+                .contains("--model opus --effort high")
+        );
+        let plain = claude_args(&turn(false));
+        assert!(!plain.iter().any(|a| a == "--model" || a == "--effort"));
     }
 }

@@ -142,8 +142,8 @@ impl chat::BotRunner for NoBots {
         &self,
         _turn: &chat::BotTurn,
         _cancel: &AtomicBool,
-        _live: &dyn Fn(&chat::LiveTurn),
-    ) -> Result<String, chat::TurnError> {
+        _host: &dyn chat::TurnHost,
+    ) -> Result<chat::Reply, chat::TurnError> {
         Err(chat::TurnError::Failed("no bots here".into()))
     }
 }

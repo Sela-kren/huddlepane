@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remote sessions: add a machine under Settings, then start an agent or shell on it over SSH. Sessions run in remote tmux, reconnect after sleep or a network change, and are still listed after a restart. Your accounts are not sent to the machine.
 - A new look for chats: replies appear while they are written, with the files a bot reads and changes; headings, lists, tables and code with a copy button; buttons to pick who answers; and a layout that fits narrow panes.
 - Every chat shows its project folder. Pick or change the folder at any time, or open a terminal there.
+- Your MCP servers and skills work in every account: sessions start with the MCP servers and skills of your own Claude login. Can be turned off in Settings.
+- Chat bots can use MCP servers and skills, such as Blender. You pick which ones for each bot.
+- Codex accounts can be chat bots. They can read files, but not change them.
+- Pictures that bots make, such as Blender renders, are shown in the chat.
+- Bots in a group work at the same time, and a panel beside the chat shows what each one is doing. Each can be stopped on its own.
+- Task list in groups: the bots split the work, hand it on when a step is done, and you approve the result or ask for changes.
+- A task whose bot stopped without marking it done says so, with Mark Done and Ask Again buttons. Bots are reminded each turn how to close their task, and the first bot of a group can close the tasks of others.
+- Send pictures to bots: paste, drop or attach them.
+- Chat bots can search the web, and run commands that you allow one by one. Both are off by default.
+- Bots that share a program, such as Blender, take turns in it.
+- Pick a model and effort for each bot (for Claude: Fable, Opus, Sonnet or Haiku; for Codex: the models your Codex offers). They show next to the bot's name. Make a Copy of a bot to try the same bot with another model.
+- A chat can delete its pictures and bot files after a number of days. Deleting a chat now also removes its bot files, and deleted chats leave the trash after 30 days.
+- Commands in chats: type `/` for `/compact`, `/clear`, `/stop`, `/continue` and more.
 - Unread counts on chats and on the Chats icon.
 - Chat bots can be allowed to change files in the chat's project folder. Off by default, and they still cannot run commands.
 - Desktop notifications when a session or a chat needs you, and, if you turn it on in Settings, when it finishes.
@@ -23,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Text that was hard to read in the dark and light themes.
+- Codex and Gemini CLI installed with npm did not start on Windows.
 
 ### Changed
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from './markdown';
 import { toggleMention } from './mentions';
 import { MessageText } from './MessageText';
-import { stepLabel, stepSummary } from './steps';
+import { stepIcon, stepLabel, stepSummary } from './steps';
 
 const names = ['Ann', 'Ben'];
 const html = (text: string) =>
@@ -105,6 +105,7 @@ describe('steps', () => {
         step('Write', '.git/config', true),
       ]),
     ).toBe('Read 2 files, searched once, changed 1 file, 1 did not work');
+    expect(stepSummary([step('Shell', 'ls'), step('Shell', 'cat a')])).toBe('Ran 2 commands');
     expect(stepSummary([])).toBe('');
   });
 
@@ -112,5 +113,55 @@ describe('steps', () => {
     expect(stepLabel(step('Read', 'a.ts'), true)).toBe('Reading a.ts');
     expect(stepLabel(step('Edit', 'a.ts'))).toBe('Changed a.ts');
     expect(stepLabel(step('Edit', 'a.ts', true))).toBe('Could not change a.ts');
+  });
+
+  it('is calm about a file that is not there', () => {
+    const missing = { ...step('Read', 'src/a.ts'), missing: true };
+    expect(stepLabel(missing)).toBe('Did not find src/a.ts');
+    expect(stepLabel({ ...step('Grep', 'concrete'), missing: true }, true)).toBe(
+      'Did not find concrete',
+    );
+    expect(stepIcon(missing)).toBe('search');
+    expect(stepSummary([missing, step('Read', 'b.ts')])).toBe('Read 1 file');
+    expect(stepSummary([missing, step('Edit', 'b.ts', true)])).toBe('1 did not work');
+    expect(stepSummary([missing])).toBe('Did not find what it looked for');
+  });
+
+  it('names commands and web pages', () => {
+    expect(stepLabel(step('Bash', 'npm test\n  --all'), true)).toBe('Running npm test --all');
+    expect(stepLabel(step('PowerShell', 'dir'))).toBe('Ran dir');
+    expect(stepLabel(step('WebSearch', 'tiles'), true)).toBe('Searching the web for tiles');
+    expect(stepLabel(step('WebFetch', 'https://a.b/c'))).toBe('Opened https://a.b/c');
+    expect(stepLabel(step('WebFetch', 'https://a.b/c', true))).toBe('Could not open https://a.b/c');
+    expect(stepIcon(step('WebSearch', 'tiles'))).toBe('globe');
+    expect(
+      stepSummary([
+        step('Bash', 'a'),
+        step('WebSearch', 'b'),
+        step('WebSearch', 'c'),
+        step('WebFetch', 'd'),
+        step('WebFetch', 'e'),
+      ]),
+    ).toBe('Ran a command, searched the web, opened 2 pages');
+  });
+
+  it('names MCP servers and skills', () => {
+    const mcp = (failed = false) => step('mcp__blender__get_objects_summary', '', failed);
+    expect(stepLabel(mcp(), true)).toBe('Using blender: get objects summary');
+    expect(stepLabel(mcp())).toBe('Used blender: get objects summary');
+    expect(stepLabel(mcp(true))).toBe('Could not use blender: get objects summary');
+    expect(stepLabel(step('mcp__my_server__list-all', 'Cube'))).toBe(
+      'Used my_server: list all Cube',
+    );
+    expect(stepLabel(step('mcp__blender', ''))).toBe('Used blender');
+
+    const skill = step('Skill', 'blender-3d:blender-3d');
+    expect(stepLabel(skill, true)).toBe('Reading the skill blender-3d');
+    expect(stepLabel(step('Skill', 'pdf'))).toBe('Read the skill pdf');
+    expect(stepLabel({ ...skill, failed: true })).toBe('Could not read the skill blender-3d');
+    expect(stepLabel(step('Skill', ''))).toBe('Read a skill');
+    expect(stepIcon(skill)).toBe('book');
+    expect(stepIcon(mcp())).toBe('tools');
+    expect(stepSummary([mcp(), skill, step('Read', 'a.ts')])).toBe('Read 1 file, used 2 tools');
   });
 });

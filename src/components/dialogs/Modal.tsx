@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 import { Codicon } from '../primitives';
+import { trapTab, useDialogFocus } from './focus';
 
 /**
  * Modal dialog shell: backdrop, focus trap, Escape to close, and focus
@@ -25,22 +26,7 @@ export function Modal({
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
-  useEffect(() => {
-    const prev = document.activeElement;
-    const first = ref.current?.querySelector<HTMLElement>(
-      '[data-autofocus], input, select, button.btn',
-    );
-    first?.focus();
-    return () => {
-      if (
-        prev instanceof HTMLElement &&
-        prev.isConnected &&
-        document.activeElement === document.body
-      ) {
-        prev.focus();
-      }
-    };
-  }, []);
+  useDialogFocus(ref, '[data-autofocus], input, select, button.btn');
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -49,22 +35,7 @@ export function Modal({
       onClose();
       return;
     }
-    if (e.key !== 'Tab' || !ref.current) return;
-    const focusables = [
-      ...ref.current.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]',
-      ),
-    ];
-    if (focusables.length === 0) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last?.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first?.focus();
-    }
+    trapTab(e, ref.current);
   };
 
   const body = (

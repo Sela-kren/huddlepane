@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { botSave, toAppError } from '../../ipc/api';
-import type { AppError, Bot } from '../../ipc/types';
-import { isBotAccount, useChatsStore } from '../../stores/chats';
+import { copyName, effortName, effortOption, modelName } from '../../chat/brain';
+import { botModels, botSave, toAppError } from '../../ipc/api';
+import type { AppError, Bot, ModelChoice } from '../../ipc/types';
+import { canEditFiles, isBotAccount, useChatsStore } from '../../stores/chats';
 import { useProfilesStore } from '../../stores/profiles';
 import { useUiStore, type ChatDialogState } from '../../stores/ui';
 import { Codicon } from '../primitives';
+import { BotTools } from './BotTools';
 import { Modal } from './Modal';
 
 const PRESETS = [
@@ -40,29 +42,189 @@ function nameProblem(name: string, bots: readonly Bot[], ownId: string | undefin
   return null;
 }
 
-/** Create or edit a bot. */
-export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogState }) {
+function Permission({
+  id,
+  label,
+  hint,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="field">
+      <label className={`check chat-check ${disabled ? 'disabled' : ''}`}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby={`${id}-hint`}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>{label}</span>
+      </label>
+      <span className="hint" id={`${id}-hint`}>
+        {hint}
+      </span>
+    </div>
+  );
+}
+
+/** The levels every model in `choices` takes, for when none is picked. */
+function sharedEfforts(choices: readonly ModelChoice[]): string[] {
+  const [first, ...rest] = choices;
+  return (first?.efforts ?? []).filter((e) => rest.every((c) => c.efforts.includes(e)));
+}
+
+/** The model and effort pickers. */
+function BrainFields({
+  choices,
+  model,
+  effort,
+  onModel,
+  onEffort,
+}: {
+  choices: ModelChoice[] | null;
+  model: string;
+  effort: string;
+  onModel: (model: string) => void;
+  onEffort: (effort: string) => void;
+}) {
+  const picked = choices?.find((c) => c.id === model);
+  const efforts = picked ? picked.efforts : sharedEfforts(choices ?? []);
+  const modelHint =
+    choices === null
+      ? 'Looking up the models...'
+      : (picked?.description ??
+        (model
+          ? 'This model is not in the list of this account.'
+          : "The model this account uses when you don't pick one."));
+  const fallback = picked?.defaultEffort;
+  return (
+    <div className="bot-brain">
+      <div className="field">
+        <label htmlFor="bot-model">Model</label>
+        <select
+          id="bot-model"
+          className="select"
+          value={model}
+          aria-describedby="bot-model-hint"
+          onChange={(e) => {
+            const next = choices?.find((c) => c.id === e.target.value);
+            onModel(e.target.value);
+            // A level the new model does not take goes back to its default.
+            if (effort && next && !next.efforts.includes(effort)) onEffort('');
+          }}
+        >
+          <option value="">Account default</option>
+          {model && !picked && <option value={model}>{modelName(model)}</option>}
+          {choices?.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <span className="hint" id="bot-model-hint">
+          {modelHint}
+        </span>
+      </div>
+      <div className="field">
+        <label htmlFor="bot-effort">Effort</label>
+        <select
+          id="bot-effort"
+          className="select"
+          value={effort}
+          aria-describedby="bot-effort-hint"
+          onChange={(e) => onEffort(e.target.value)}
+        >
+          <option value="">
+            {fallback ? `Model default (${effortName(fallback)})` : 'Model default'}
+          </option>
+          {effort && !efforts.includes(effort) && (
+            <option value={effort}>{effortOption(effort)}</option>
+          )}
+          {efforts.map((e) => (
+            <option key={e} value={e}>
+              {effortOption(e)}
+            </option>
+          ))}
+        </select>
+        <span className="hint" id="bot-effort-hint">
+          More effort thinks longer and uses more of the limit.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Create or edit a bot, or make a new one from `copyOf`. */
+export function BotDialog({
+  bot,
+  copyOf,
+  returnTo,
+}: {
+  bot?: Bot;
+  copyOf?: Bot;
+  returnTo?: ChatDialogState;
+}) {
   const closeDialog = useUiStore((s) => s.closeDialog);
   const openDialog = useUiStore((s) => s.openDialog);
   const bots = useChatsStore((s) => s.bots);
   const profiles = useProfilesStore((s) => s.profiles);
   const accounts = profiles.filter((p) => isBotAccount(p.agent.type));
-  const [name, setName] = useState(bot?.name ?? '');
-  const [role, setRole] = useState(bot?.role ?? '');
+  const from = bot ?? copyOf;
+  const [name, setName] = useState(() =>
+    copyOf
+      ? copyName(
+          copyOf.name,
+          bots.map((b) => b.name),
+        )
+      : (bot?.name ?? ''),
+  );
+  const [role, setRole] = useState(from?.role ?? '');
   // A new bot starts with the account that has the fewest bots.
   const [profile, setProfile] = useState(() => {
-    if (bot) return bot.profile;
+    if (from) return from.profile;
     const uses = (account: string) => bots.filter((b) => b.profile === account).length;
     return [...accounts].sort((a, b) => uses(a.name) - uses(b.name))[0]?.name ?? '';
   });
-  const [canEdit, setCanEdit] = useState(bot?.canEdit ?? false);
+  const [canEdit, setCanEdit] = useState(from?.canEdit ?? false);
+  const [canRun, setCanRun] = useState(from?.canRun ?? false);
+  const [canSearch, setCanSearch] = useState(from?.canSearch ?? false);
+  const [tools, setTools] = useState<string[]>(from?.tools ?? []);
+  const [model, setModel] = useState(from?.model ?? '');
+  const [effort, setEffort] = useState(from?.effort ?? '');
+  const [loaded, setLoaded] = useState<{ profile: string; list: ModelChoice[] } | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
 
   const trimmed = name.trim();
   const problem = nameProblem(trimmed, bots, bot?.id);
+  const agent = accounts.find((p) => p.name === profile)?.agent.type;
+  const mayEdit = canEditFiles(agent);
   const accountGone = profile !== '' && !accounts.some((p) => p.name === profile);
   const canSave = trimmed !== '' && !problem && profile !== '' && !accountGone && !busy;
+
+  // The models of the account picked, once they are known.
+  const lookup = profile && !accountGone ? profile : '';
+  const choices = !lookup ? [] : loaded?.profile === lookup ? loaded.list : null;
+  useEffect(() => {
+    if (!lookup) return;
+    let live = true;
+    const done = (list: ModelChoice[]) => {
+      if (live) setLoaded({ profile: lookup, list });
+    };
+    botModels(lookup).then(done, () => done([]));
+    return () => {
+      live = false;
+    };
+  }, [lookup]);
 
   const cancel = () => {
     // With no bots there is nothing to pick in the chat dialog yet.
@@ -80,7 +242,12 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
         name: trimmed,
         role: role.trim(),
         profile,
-        canEdit,
+        canEdit: canEdit && mayEdit,
+        canRun: canRun && mayEdit,
+        canSearch,
+        tools,
+        model,
+        effort,
       });
       await useChatsStore.getState().refresh();
       if (!returnTo) {
@@ -101,11 +268,21 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
 
   return (
     <Modal
-      title={bot ? 'Edit Bot' : 'New Bot'}
+      title={bot ? 'Edit Bot' : copyOf ? 'Copy Bot' : 'New Bot'}
       onClose={cancel}
       onSubmit={() => void submit()}
       footer={
         <>
+          {bot && (
+            <button
+              type="button"
+              className="btn secondary bot-copy"
+              title="A new bot with the same settings, to try another model or effort"
+              onClick={() => openDialog({ kind: 'bot', copyOf: bot, returnTo })}
+            >
+              Make a Copy
+            </button>
+          )}
           <button type="button" className="btn secondary" onClick={cancel}>
             Cancel
           </button>
@@ -122,7 +299,7 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
         </div>
       )}
 
-      {!bot && (
+      {!from && (
         <div className="field">
           <span className="field-label" id="bot-presets">
             Start from
@@ -193,6 +370,12 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
           className="select"
           value={profile}
           onChange={(e) => {
+            const next = accounts.find((p) => p.name === e.target.value)?.agent.type;
+            // Claude and Codex have other models.
+            if (next !== agent) {
+              setModel('');
+              setEffort('');
+            }
             setProfile(e.target.value);
             setError(null);
           }}
@@ -207,25 +390,55 @@ export function BotDialog({ bot, returnTo }: { bot?: Bot; returnTo?: ChatDialogS
         <span className="hint">
           {accountGone
             ? 'Pick another account.'
-            : "Every reply uses this account's Claude limit. Several bots can share one account."}
+            : "Every reply uses this account's limit. Several bots can share one account."}
         </span>
       </div>
 
-      <div className="field">
-        <label className="check chat-check">
-          <input
-            type="checkbox"
-            checked={canEdit}
-            aria-describedby="bot-edit-hint"
-            onChange={(e) => setCanEdit(e.target.checked)}
-          />
-          <span>Can change files</span>
-        </label>
-        <span className="hint" id="bot-edit-hint">
-          In a chat with a project folder, this bot can create and overwrite files there without
-          asking you.
-        </span>
-      </div>
+      <BrainFields
+        choices={choices}
+        model={model}
+        effort={effort}
+        onModel={setModel}
+        onEffort={setEffort}
+      />
+
+      <Permission
+        id="bot-edit"
+        label="Can change files"
+        hint={
+          agent === 'codex'
+            ? 'Codex bots cannot change files themselves. In a chat with a project folder they can also see other files on this computer.'
+            : 'In a chat with a project folder, this bot can create and overwrite files there without asking you.'
+        }
+        checked={canEdit && mayEdit}
+        disabled={!mayEdit}
+        onChange={setCanEdit}
+      />
+      <Permission
+        id="bot-run"
+        label="Can run commands (asks you first)"
+        hint={
+          agent === 'codex'
+            ? 'Codex bots cannot ask you first, so this is off for them.'
+            : 'Only in chats with a project folder. You see every command first and choose Allow or Deny.'
+        }
+        checked={canRun && mayEdit}
+        disabled={!mayEdit}
+        onChange={setCanRun}
+      />
+      <Permission
+        id="bot-search"
+        label="Can search the web"
+        hint={
+          agent === 'codex'
+            ? 'Codex bots look at saved copies of web pages, and do not ask you.'
+            : 'Searching is free to do. Opening a page asks you first.'
+        }
+        checked={canSearch}
+        onChange={setCanSearch}
+      />
+
+      <BotTools had={bot?.tools ?? []} picked={tools} onChange={setTools} />
     </Modal>
   );
 }

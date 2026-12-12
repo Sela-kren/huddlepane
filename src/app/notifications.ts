@@ -57,13 +57,18 @@ const CHAT_BODIES: Record<NotifyKind, string> = {
   finished: 'The bots have finished.',
 };
 
-/** A chat whose bots just stopped writing. */
-async function notifyChat(id: string, name: string, kind: NotifyKind): Promise<void> {
+/** A chat whose bots just stopped writing, or ask for something. */
+async function notifyChat(
+  id: string,
+  name: string,
+  kind: NotifyKind,
+  body = CHAT_BODIES[kind],
+): Promise<void> {
   const { notifyInput, notifyFinished } = useSettingsStore.getState().settings;
   if (!(kind === 'input' ? notifyInput : notifyFinished)) return;
   const tabId = chatTabId(id);
   if (await isLookingAt(tabId)) return;
-  await sendNotification({ title: name, body: CHAT_BODIES[kind], tabId });
+  await sendNotification({ title: name, body, tabId });
 }
 
 /** Start notifying. Call once the session list and the layout are loaded. */
@@ -102,7 +107,12 @@ export function startNotifications(): () => void {
     useChatsStore.subscribe((st, prev) => {
       if (st.chats === prev.chats) return;
       for (const c of st.chats) {
-        const before = prev.chats.find((p) => p.id === c.id)?.state;
+        const old = prev.chats.find((p) => p.id === c.id);
+        // Once for all that wait at the same time.
+        if (old?.asks.length === 0 && c.asks.length > 0) {
+          void notifyChat(c.id, c.name, 'input', 'A bot asks you for permission.');
+        }
+        const before = old?.state;
         if (before !== 'working' || c.state === 'working') continue;
         void notifyChat(c.id, c.name, c.state === 'paused' ? 'input' : 'finished');
       }

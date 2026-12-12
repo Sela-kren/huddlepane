@@ -95,6 +95,10 @@ impl AppPaths {
     pub fn claude_hooks_file(&self) -> PathBuf {
         self.root.join("claude-hooks.json")
     }
+    /// MCP server lists handed to sessions. They can hold keys.
+    pub fn tools_dir(&self) -> PathBuf {
+        self.root.join("tools")
+    }
     pub fn status_dir(&self) -> PathBuf {
         self.root.join("status")
     }
@@ -116,6 +120,10 @@ impl AppPaths {
     /// Where the bots of a chat without a project folder run.
     pub fn chat_room_dir(&self, chat_id: &str) -> PathBuf {
         self.chats_dir().join("rooms").join(chat_id)
+    }
+    /// The pictures shown in a chat.
+    pub fn chat_images_dir(&self, chat_id: &str) -> PathBuf {
+        self.chats_dir().join("images").join(chat_id)
     }
     /// The instructions of one bot in one chat.
     pub fn chat_prompt_file(&self, chat_id: &str, bot_id: &str) -> PathBuf {
@@ -182,6 +190,9 @@ pub struct Settings {
     pub notify_input: bool,
     /// Desktop notification when a session finishes work.
     pub notify_finished: bool,
+    /// Give the sessions of every account the MCP servers and skills of the
+    /// user's own Claude login.
+    pub share_tools: bool,
 }
 
 impl Default for Settings {
@@ -194,6 +205,7 @@ impl Default for Settings {
             scrollback: 10_000,
             notify_input: true,
             notify_finished: false,
+            share_tools: true,
         }
     }
 }

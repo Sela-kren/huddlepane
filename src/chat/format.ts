@@ -141,3 +141,27 @@ export function messageTime(at: string, now = new Date()): string {
   if (d.toDateString() === now.toDateString()) return time;
   return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
 }
+
+/** `8s`, `1m 20s`, `1h 5m`. */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** `Worked for 1m 20s`, or nothing when it is not known. */
+export function workedFor(ms: number | undefined): string {
+  return ms === undefined ? '' : `Worked for ${formatDuration(Math.max(1000, ms))}`;
+}
+
+/** `just now`, `2 min ago`, `3 h ago`, then the date. */
+export function timeAgo(at: string, now = new Date()): string {
+  const min = Math.floor((now.getTime() - Date.parse(at)) / 60_000);
+  if (Number.isNaN(min)) return '';
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h ago`;
+  return messageTime(at, now);
+}

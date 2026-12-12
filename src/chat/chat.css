@@ -240,6 +240,9 @@
 .chat-msg.bot + .chat-msg {
   margin-top: 10px;
 }
+.chat-msg.live + .chat-msg.live {
+  margin-top: 22px;
+}
 .chat-msg.follows {
   margin-top: 4px;
 }
@@ -499,7 +502,7 @@
 .chat-msg.live {
   min-height: 52px;
 }
-.chat-msg.live .chat-text > .chat-para:last-child::after {
+.chat-msg.live .chat-text.writing > .chat-para:last-child::after {
   content: '';
   display: inline-block;
   width: 7px;
@@ -532,7 +535,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-msg.fresh,
-  .chat-msg.live .chat-text > .chat-para:last-child::after {
+  .chat-msg.live .chat-text.writing > .chat-para:last-child::after {
     animation: none;
   }
   .chat-shimmer {
@@ -546,6 +549,15 @@
     color: CanvasText;
     background: none;
   }
+}
+
+/* It stands still until another bot has finished. */
+.chat-waiting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--waiting);
 }
 
 .chat-notice {
@@ -617,6 +629,70 @@
 }
 .chat-input:focus-within {
   border-color: var(--focus);
+}
+.chat-attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0 4px;
+  list-style: none;
+}
+.chat-attached li {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.chat-attached img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.chat-attached .loading img {
+  opacity: 0.4;
+}
+.chat-attached li > .codicon {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+}
+.chat-attached button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--widget-bg);
+  color: var(--fg);
+}
+.chat-attached button:hover {
+  border-color: var(--focus);
+}
+.chat-attached button .codicon[class*='codicon-'] {
+  font-size: 12px;
+}
+.chat-drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px dashed var(--focus);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  font-size: 15px;
+  pointer-events: none;
 }
 .chat-input textarea {
   display: block;
@@ -756,7 +832,35 @@
   color: var(--menu-sel-fg);
 }
 .chat-mention-option .dim {
+  overflow: hidden;
+  text-overflow: ellipsis;
   opacity: 0.75;
+}
+.chat-slash {
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  font-weight: 600;
+}
+.chat-slash:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.chat-help {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chat-help td {
+  padding: 4px 0;
+  vertical-align: top;
+  line-height: 1.45;
+}
+.chat-help td:first-child {
+  padding-right: 16px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-strong);
 }
 
 /* ---- Sidebar and dialogs --------------------------------------------------- */
@@ -778,6 +882,9 @@
   flex: none;
   color: var(--waiting);
 }
+.chat-edit-mark.skills {
+  color: var(--dim);
+}
 .chat-edit-mark .codicon[class*='codicon-'] {
   font-size: 12px;
 }
@@ -793,6 +900,32 @@
 }
 .chat-presets {
   flex-wrap: wrap;
+}
+/* Model and effort side by side. */
+.bot-brain {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.bot-brain > .field {
+  min-width: 0;
+}
+.btn.bot-copy {
+  margin-right: auto;
+}
+/* "Opus · high" next to a bot. */
+.bot-brain-tag {
+  color: var(--dim);
+  white-space: nowrap;
+}
+.chat-cleanup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.chat-cleanup .input {
+  width: 64px;
 }
 .chat-role {
   height: auto;
@@ -836,6 +969,26 @@
   flex: none;
   white-space: nowrap;
 }
+.chat-pick-icon {
+  flex: none;
+  color: var(--dim);
+}
+.chat-pick .check > .chat-pick-tool {
+  flex: 0 0 auto;
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-warning {
+  margin-top: 2px;
+  font-size: 12px;
+  border-left-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.chat-warning .codicon {
+  color: var(--warning);
+}
 .field > label.chat-kind {
   font-weight: 400;
 }
@@ -858,8 +1011,10 @@
   .chat-avatar .acct-badge.lg {
     width: 20px;
     height: 20px;
-    margin-top: 3px;
     font-size: 11px;
+  }
+  .chat-avatar {
+    padding-top: 3px;
   }
   .chat-text {
     grid-column: 1 / -1;

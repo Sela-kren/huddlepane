@@ -124,6 +124,8 @@ HuddlePane never reads, copies or logs files that the agent writes inside a prof
 
 A **linked** profile uses the login the agent already had on this computer (`~/.claude`, `~/.codex`, `~/.gemini`). It has no folder under `profiles/` and sets no env var. HuddlePane never writes to, moves or deletes the agent's own folder: renaming or deleting a linked profile only changes `profiles.json`, and Claude gets its status hooks with `--settings ~/.agentdeck/claude-hooks.json`. `agents_detect` finds these logins by checking which files exist, without opening them.
 
+**MCP servers and skills** (`core/tools.rs`). A profile's agent does not see what the user added to `~/.claude`, so with `shareTools` (on by default) sessions get it as start arguments: for Claude `--plugin-dir` for each skill and `--mcp-config ~/.agentdeck/tools/<set>.json`, for Codex `-c mcp_servers...` for servers that need no key. Servers come from `~/.claude.json`: those of the user, and those of the project folder the session runs in. The file can hold keys, so it is private to the user, and `tools_list` returns names, programs and hosts only.
+
 ## 4. Types
 
 All payload structs use serde `rename_all = "camelCase"`. Optional values are `null` on the wire (never omitted) unless noted.
@@ -290,52 +292,59 @@ The frontend must treat unknown codes as `internal`.
 
 Command names are snake_case; arguments are passed as a camelCase object (Tauri maps `newName` to the Rust parameter `new_name`). Optional arguments may be `null` or omitted. Unit results resolve to `null` (typed as `void` in `api.ts`).
 
-| Command                 | Arguments                                                 | Result                              |
-| ----------------------- | --------------------------------------------------------- | ----------------------------------- |
-| `profiles_list`         | none                                                      | `Profile[]`                         |
-| `profile_add`           | `{ name, agent: AgentKind, color }`                       | `Profile`                           |
-| `agents_detect`         | none                                                      | `DetectedAgent[]`                   |
-| `profile_link`          | `{ name, agent, color }`                                  | `Profile`                           |
-| `profile_rename`        | `{ name, newName }`                                       | `Profile`                           |
-| `profile_delete`        | `{ name }`                                                | `void`                              |
-| `sessions_list`         | none                                                      | `Session[]`                         |
-| `session_create`        | `{ name?, profile?, cwd, command?, worktree: boolean }`   | `Session`                           |
-| `session_stop`          | `{ id }`                                                  | `void`                              |
-| `session_restart`       | `{ id }`                                                  | `Session`                           |
-| `session_rename`        | `{ id, name }`                                            | `Session`                           |
-| `session_remove`        | `{ id }`                                                  | `void`                              |
-| `pty_attach`            | `{ sessionId, cols, rows, onData: Channel<ArrayBuffer> }` | `string` (attachId)                 |
-| `pty_write`             | `{ attachId, data: string }`                              | `void`                              |
-| `pty_resize`            | `{ attachId, cols, rows }`                                | `void`                              |
-| `pty_detach`            | `{ attachId }`                                            | `void`                              |
-| `layout_load`           | none                                                      | `unknown \| null`                   |
-| `layout_save`           | `{ layout: unknown }`                                     | `void`                              |
-| `settings_get`          | none                                                      | `Settings`                          |
-| `settings_set`          | `{ settings: Settings }`                                  | `void`                              |
-| `env_check`             | none                                                      | `EnvInfo`                           |
-| `git_info`              | `{ path }`                                                | `GitInfo`                           |
-| `open_folder`           | `{ path }`                                                | `void`                              |
-| `open_url`              | `{ url }`                                                 | `void`                              |
-| `pick_folder`           | none                                                      | `string \| null`                    |
-| `notify_show`           | `{ title, body, target? }`                                | `void`                              |
-| `window_focused`        | none                                                      | `boolean`                           |
-| `bots_list`             | none                                                      | `Bot[]`                             |
-| `bot_save`              | `{ id?, name, role, profile, canEdit }`                   | `Bot`                               |
-| `bot_delete`            | `{ id }`                                                  | `void`                              |
-| `chats_list`            | none                                                      | `ChatSummary[]`                     |
-| `chat_get`              | `{ id }`                                                  | `ChatDetail`                        |
-| `chat_create`           | `{ kind, name?, cwd?, botIds }`                           | `ChatDetail`                        |
-| `chat_update`           | `{ id, name, botIds }`                                    | `ChatDetail`                        |
-| `chat_delete`           | `{ id }`                                                  | `void`                              |
-| `chat_send`             | `{ id, text }`                                            | `ChatDetail`                        |
-| `chat_stop`             | `{ id }`                                                  | `void`                              |
-| `chat_continue`         | `{ id }`                                                  | `void`                              |
-| `machines_list`         | none                                                      | `Machine[]`                         |
-| `machine_save`          | `{ id?, name, destination, port? }`                       | `Machine` without `link`, `message` |
-| `machine_delete`        | `{ id }`                                                  | `void`                              |
-| `machine_test`          | `{ destination, port? }`                                  | `MachineCheck`                      |
-| `machine_reconnect`     | `{ id }`                                                  | `void`                              |
-| `remote_session_create` | `{ machine, name?, cwd, command? }`                       | `Session`                           |
+| Command                 | Arguments                                                         | Result                              |
+| ----------------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| `profiles_list`         | none                                                              | `Profile[]`                         |
+| `profile_add`           | `{ name, agent: AgentKind, color }`                               | `Profile`                           |
+| `agents_detect`         | none                                                              | `DetectedAgent[]`                   |
+| `profile_link`          | `{ name, agent, color }`                                          | `Profile`                           |
+| `profile_rename`        | `{ name, newName }`                                               | `Profile`                           |
+| `profile_delete`        | `{ name }`                                                        | `void`                              |
+| `sessions_list`         | none                                                              | `Session[]`                         |
+| `session_create`        | `{ name?, profile?, cwd, command?, worktree: boolean }`           | `Session`                           |
+| `session_stop`          | `{ id }`                                                          | `void`                              |
+| `session_restart`       | `{ id }`                                                          | `Session`                           |
+| `session_rename`        | `{ id, name }`                                                    | `Session`                           |
+| `session_remove`        | `{ id }`                                                          | `void`                              |
+| `pty_attach`            | `{ sessionId, cols, rows, onData: Channel<ArrayBuffer> }`         | `string` (attachId)                 |
+| `pty_write`             | `{ attachId, data: string }`                                      | `void`                              |
+| `pty_resize`            | `{ attachId, cols, rows }`                                        | `void`                              |
+| `pty_detach`            | `{ attachId }`                                                    | `void`                              |
+| `layout_load`           | none                                                              | `unknown \| null`                   |
+| `layout_save`           | `{ layout: unknown }`                                             | `void`                              |
+| `settings_get`          | none                                                              | `Settings`                          |
+| `settings_set`          | `{ settings: Settings }`                                          | `void`                              |
+| `env_check`             | none                                                              | `EnvInfo`                           |
+| `tools_list`            | none                                                              | `ToolInfo[]`                        |
+| `git_info`              | `{ path }`                                                        | `GitInfo`                           |
+| `open_folder`           | `{ path }`                                                        | `void`                              |
+| `open_url`              | `{ url }`                                                         | `void`                              |
+| `pick_folder`           | none                                                              | `string \| null`                    |
+| `notify_show`           | `{ title, body, target? }`                                        | `void`                              |
+| `window_focused`        | none                                                              | `boolean`                           |
+| `bots_list`             | none                                                              | `Bot[]`                             |
+| `bot_save`              | `{ id?, name, role, profile, canEdit, canRun, canSearch, tools }` | `Bot`                               |
+| `bot_delete`            | `{ id }`                                                          | `void`                              |
+| `chats_list`            | none                                                              | `ChatSummary[]`                     |
+| `chat_get`              | `{ id }`                                                          | `ChatDetail`                        |
+| `chat_create`           | `{ kind, name?, cwd?, botIds }`                                   | `ChatDetail`                        |
+| `chat_update`           | `{ id, name, botIds }`                                            | `ChatDetail`                        |
+| `chat_delete`           | `{ id }`                                                          | `void`                              |
+| `chat_send`             | `{ id, text, images }`                                            | `ChatDetail`                        |
+| `chat_image_add`        | `{ id, data }` (base64)                                           | the picture's name                  |
+| `chat_task`             | `{ id, change }`                                                  | `ChatDetail`                        |
+| `chat_answer`           | `{ id, askId, allow, always }`                                    | `void`                              |
+| `chat_stop`             | `{ id, botId? }`                                                  | `void`                              |
+| `chat_clear`            | `{ id, botId? }`                                                  | `ChatDetail`                        |
+| `chat_compact`          | `{ id, botId? }`                                                  | `ChatDetail`                        |
+| `chat_image`            | `{ id, name }`                                                    | bytes                               |
+| `chat_continue`         | `{ id }`                                                          | `void`                              |
+| `machines_list`         | none                                                              | `Machine[]`                         |
+| `machine_save`          | `{ id?, name, destination, port? }`                               | `Machine` without `link`, `message` |
+| `machine_delete`        | `{ id }`                                                          | `void`                              |
+| `machine_test`          | `{ destination, port? }`                                          | `MachineCheck`                      |
+| `machine_reconnect`     | `{ id }`                                                          | `void`                              |
+| `remote_session_create` | `{ machine, name?, cwd, command? }`                               | `Session`                           |
 
 Semantics:
 
@@ -355,15 +364,15 @@ Semantics:
 
 Emitted globally by the backend (`AppHandle::emit`):
 
-| Event                | Payload                                 | When                                                 |
-| -------------------- | --------------------------------------- | ---------------------------------------------------- |
-| `session-status`     | `{ id: string, status: SessionStatus }` | a status file changed or a process exited            |
-| `sessions-changed`   | none                                    | any session was added, removed or renamed            |
-| `pty-exit`           | `{ attachId: string }`                  | an attachment's stream ended by itself               |
-| `chat-changed`       | `{ id: string \| null }`                | a chat changed, or (`null`) the bot list             |
-| `chat-live`          | `{ id, botId, text, steps }`            | a bot wrote more of the reply it is working on       |
-| `notification-click` | `{ target: string }`                    | a desktop notification was clicked                   |
-| `machines-changed`   | none                                    | the machines, or whether one can be reached, changed |
+| Event                | Payload                                                  | When                                                 |
+| -------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| `session-status`     | `{ id: string, status: SessionStatus }`                  | a status file changed or a process exited            |
+| `sessions-changed`   | none                                                     | any session was added, removed or renamed            |
+| `pty-exit`           | `{ attachId: string }`                                   | an attachment's stream ended by itself               |
+| `chat-changed`       | `{ id: string \| null }`                                 | a chat changed, or (`null`) the bot list             |
+| `chat-live`          | `{ id, botId, text, steps, images, startedAt, waiting }` | a bot wrote more of the reply it is working on       |
+| `notification-click` | `{ target: string }`                                     | a desktop notification was clicked                   |
+| `machines-changed`   | none                                                     | the machines, or whether one can be reached, changed |
 
 On `sessions-changed` the frontend calls `sessions_list` again.
 
@@ -371,17 +380,25 @@ On `sessions-changed` the frontend calls `sessions_list` again.
 
 ## 6.1 Agent chat
 
-A bot is a name, a role and a Claude profile. A chat is `direct` (one or two bots) or a `group`. The types are in `core/chat.rs` and `src/ipc/types.ts`.
+A bot is a name, a role and a Claude or Codex profile. A chat is `direct` (one or two bots) or a `group`. The types are in `core/chat.rs` and `src/ipc/types.ts`.
 
-- Engine (`core/chat.rs`): one worker thread per active chat takes one bot turn at a time from the chat's `pending` queue. In a direct chat two bots alternate until one ends its message with `[END]`. In a group the bots @mentioned in a message go into the queue; a user message without a mention goes to the first bot.
+- Engine (`core/chat.rs`): each turn runs in its own thread, taken from the chat's `pending` queue: one at a time in a direct chat, up to four at once in a group, never two of the same bot. A bot leaves the queue when its turn starts; on disk the running ones still count as due. In a direct chat two bots alternate until one ends its message with `[END]`. In a group the bots @mentioned in a message go into the queue; a user message without a mention goes to the first bot.
 - A chat pauses after 10 bot replies without a user message, on `chat_stop`, on an error and after an app restart. `chat_continue` resumes it, starting with the bot that was interrupted. A user message to a paused chat drops the queue and starts over.
 - A turn (`core/chat_claude.rs`) is one `claude -p` process: prompt on stdin, JSON on stdout, `CLAUDE_CONFIG_DIR` of the bot's profile. Each bot keeps its own Claude conversation per chat (`--session-id`, then `--resume`) and receives only the messages it has not seen. Editing a chat or a bot starts new conversations with the history replayed.
 - Bots are read-only: `--restricted --tools Read,Glob,Grep --permission-prompts none --strict-mcp-config`. They run in the chat's folder, or in an empty `chats/rooms/<id>/`.
-- A bot with `canEdit` (off by default) may change files in chats that have a folder. It gets `--tools Read,Glob,Grep,Edit,Write --permission-mode acceptEdits --settings <rules>` on top of the flags above, never a tool that runs commands.
+- A bot with `canEdit` (off by default) may change files in chats that have a folder. It gets `--tools Read,Glob,Grep,Edit,Write --permission-mode acceptEdits --settings <rules>` on top of the flags above.
   - `--restricted` confines the file tools to the chat's folder, also through `..`, symlinks and junctions. `acceptEdits` does not cover the paths Claude Code protects (`.git`, `.claude`, `.mcp.json`, `.vscode`, shell and package manager config): it asks, and `--permission-prompts none` turns that into no.
   - The rules file (`edit_rules` in `core/chat_claude.rs`) denies edits to the `LOCKED` paths, which adds `.github`, `.githooks`, `.codex`, `.gemini`, `.cursor`, `CLAUDE.md` and `AGENTS.md`.
   - The engine refuses the turn when the folder is, or contains, the home folder or HuddlePane's data, or lies inside that data.
   - Not prevented: ordinary project files that run later (`package.json` scripts, build files, source code), hard links, and other chats or sessions that edit the same folder at the same time.
+- Asking: a bot with `canRun` (in a chat with a folder) also gets `Bash,PowerShell`, one with `canSearch` gets `WebSearch,WebFetch`. Those turns run with `--permission-prompts host --permission-prompt-tool stdio --input-format stream-json`: Claude prints a `control_request` for what its own rules do not allow, and `TurnHost::decide` answers on stdin. Commands, protected files and web pages become a `ChatAsk` in `ChatSummary.asks` until `chat_answer`; everything else is denied. With `canRun`, `canEdit` uses `--allowedTools "Edit(**)"` instead of `acceptEdits`, which would also approve `rm` and `mv`. The turn's time limit stands still while it waits.
+- Taking turns: local (stdio) MCP servers are not approved in advance but also go through `decide`. The first bot to use one keeps it until its turn ends (`Desks`); others wait, shown as `waiting` in `chat-live`. Codex cannot be held back inside a turn, so it waits before it starts.
+- Tasks (`core/chat_tasks.rs`): bots of a group plan and report in a `<tasks>` block at the end of a reply (`add 2 @Name after 1: what`, `done 1`, `open 1`, `drop 1`), which is taken out of the message. A task whose `after` tasks are done gives its bot a turn. A bot with MCP servers has to show a picture before its task counts as done; it is told once.
+- Pictures from the user are kept like those of bots. The prompt names their files, whose folder is added with `--add-dir`; Codex gets them with `--image`.
+- A Codex turn (`core/chat_codex.rs`) is one `codex exec --json` process. Codex reads files by running commands, so they run in its read-only sandbox (no changes, no network; on Windows it cannot stop reads outside the folder). Without a chat folder commands are off. The user's Codex settings are not loaded. Codex picks the conversation id, which comes back in `Reply`.
+- A bot's `tools` are ids of MCP servers and skills (`mcp:blender`, `skill:blender-3d`) from `core/tools.rs`, none by default. Only those are given to the agent, and approved in advance (local servers: see Taking turns). What an MCP server does is outside the limits above. A bot may read its skills and not change them. A bot with MCP servers can also open files in `chats/rooms/<id>/`, where it has them save renders and other files.
+- Pictures (`core/chat_pictures.rs`): images that MCP tools return, image files saved in the bot's `chats/rooms/<chat>/<bot>/` during the turn, and image files in the chat's folder or Temp that the answer names are copied to `chats/images/<chat>/<hash>.<type>`. Messages hold the names; `chat_image` returns the bytes.
+- `chat_clear` starts a chat over: a copy of it goes to `trash/`. `chat_compact` has the bots write a summary of their conversation; the next turn starts a new conversation with that summary and the messages not seen yet.
 - Files: `chats/bots.json`, `chats/<id>.json` (messages and queue), `chats/prompts/` (each bot's instructions and edit rules). Deleting a chat moves its file to `trash/`.
 - In the frontend a chat is a workspace tab whose id is `chat:<chat id>`.
 - Unread badges (`src/stores/unread.ts`): `ChatSummary.replyCount` counts the messages that are not from the user. How many of them were seen is kept per chat in localStorage (`agentdeck.chats.read`); a chat is seen while its tab is on screen and the window is not hidden. A chat without a mark counts as read.

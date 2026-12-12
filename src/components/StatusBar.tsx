@@ -1,11 +1,13 @@
 import { activeSessionOf, findGroup } from '../panes/tree';
 import { registry } from '../palette/registry';
+import { useAskingChats } from '../stores/chats';
 import { useLayoutStore } from '../stores/layout';
 import { useMachine } from '../stores/machines';
 import { agentLabel, useProfilesStore } from '../stores/profiles';
 import { useSessionsStore } from '../stores/sessions';
 import { useSettingsStore } from '../stores/settings';
 import { useUiStore } from '../stores/ui';
+import { openChatTab } from '../app/chatCommands';
 import { toggleTheme } from '../app/commands';
 import { isMockBackend } from '../ipc/api';
 import { themeKind } from '../themes/themes';
@@ -17,6 +19,8 @@ export function StatusBar() {
   const theme = useSettingsStore((s) => s.settings.theme);
   const sessions = useSessionsStore((s) => s.sessions);
   const profiles = useProfilesStore((s) => s.profiles);
+  const asking = useAskingChats();
+  const [firstAsking] = asking;
   const activeId = useLayoutStore((s) =>
     activeSessionOf(s.focusedGroupId ? findGroup(s.root, s.focusedGroupId) : undefined),
   );
@@ -88,6 +92,18 @@ export function StatusBar() {
                 shell
               </>
             )}
+          </button>
+        )}
+        {firstAsking && (
+          <button
+            type="button"
+            className="status-item"
+            title={`Open ${firstAsking.name}`}
+            onClick={() => openChatTab(firstAsking.id)}
+          >
+            <span className="chat-needs">
+              {asking.length === 1 ? 'A chat needs you' : `${asking.length} chats need you`}
+            </span>
           </button>
         )}
         <button

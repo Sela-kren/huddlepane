@@ -141,7 +141,9 @@ impl CommandRunner for SystemRunner {
         };
         for dir in std::env::split_paths(&path) {
             let candidate = dir.join(program);
-            if candidate.is_file() {
+            // On Windows a file without extension cannot be started: npm puts
+            // a Unix script there, next to the `.cmd` that can.
+            if candidate.is_file() && (exts.is_empty() || candidate.extension().is_some()) {
                 return Some(candidate);
             }
             for ext in &exts {

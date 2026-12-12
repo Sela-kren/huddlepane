@@ -1,21 +1,35 @@
 import { memo, useState } from 'react';
 
 import { Codicon } from '../components/primitives';
-import type { BotStep, ChatLiveEvent, ChatMessage } from '../ipc/types';
+import type { BotStep, ChatMessage } from '../ipc/types';
+import type { LiveTurn } from '../stores/live';
 import { CopyButton } from './CopyButton';
-import { messageTime } from './format';
+import { formatDuration, messageTime, workedFor } from './format';
 import { MessageText } from './MessageText';
 import { BotBadge } from './parts';
+import { MessagePictures } from './PictureTiles';
 import { stepIcon, stepLabel, stepSummary } from './steps';
+import { Elapsed } from './Ticker';
 
 /** Messages of one author within this time share a name line. */
 const SAME_TURN_MS = 5 * 60_000;
 
 /** What the bot looked at and changed: one line that opens into a list. */
-function Steps({ steps, now = false }: { steps: readonly BotStep[]; now?: boolean }) {
+function Steps({
+  steps,
+  now = false,
+  ms,
+}: {
+  steps: readonly BotStep[];
+  /** The last one is still going on. */
+  now?: boolean;
+  /** How long it all took. */
+  ms?: number;
+}) {
   const [open, setOpen] = useState(false);
   const last = steps[steps.length - 1];
   if (!last) return null;
+  const done = [workedFor(ms), stepSummary(steps)].filter(Boolean).join('. ');
   return (
     <div className="chat-steps-box">
       <button
@@ -26,7 +40,7 @@ function Steps({ steps, now = false }: { steps: readonly BotStep[]; now?: boolea
       >
         <Codicon name={now ? stepIcon(last) : 'checklist'} />
         <span className={now ? 'chat-shimmer' : undefined}>
-          {now ? stepLabel(last, true) : stepSummary(steps)}
+          {now ? stepLabel(last, true) : done}
         </span>
         <Codicon name={open ? 'chevron-down' : 'chevron-right'} />
       </button>
@@ -45,12 +59,14 @@ function Steps({ steps, now = false }: { steps: readonly BotStep[]; now?: boolea
 }
 
 export const Message = memo(function Message({
+  chatId,
   message: m,
   previous,
   names,
   fresh,
   onReply,
 }: {
+  chatId: string;
   message: ChatMessage;
   previous: ChatMessage | undefined;
   names: readonly string[];
@@ -62,7 +78,7 @@ export const Message = memo(function Message({
   if (m.kind === 'notice') return <div className="chat-notice">{m.text}</div>;
   if (m.kind === 'error') {
     return (
-      <div className="chat-error inline-error">
+      <div className="chat-error inline-error" data-bot={m.botId ?? undefined}>
         <Codicon name="error" />
         <div>
           <b>{m.name} could not answer.</b> {m.text}
@@ -74,12 +90,15 @@ export const Message = memo(function Message({
   if (m.kind === 'user') {
     return (
       <article className={`chat-msg mine ${fresh ? 'fresh' : ''}`} aria-label={`You, ${time}`}>
-        <div className="chat-bubble">
-          <MessageText text={m.text} names={names} />
-        </div>
+        <MessagePictures chatId={chatId} names={m.images ?? []} author="you" />
+        {m.text && (
+          <div className="chat-bubble">
+            <MessageText text={m.text} names={names} />
+          </div>
+        )}
         <div className="chat-actions">
           <time dateTime={m.at}>{time}</time>
-          <CopyButton text={m.text} label="Copy Message" />
+          {m.text && <CopyButton text={m.text} label="Copy Message" />}
         </div>
       </article>
     );
@@ -88,9 +107,11 @@ export const Message = memo(function Message({
     previous?.kind === 'bot' &&
     previous.botId === m.botId &&
     Date.parse(m.at) - Date.parse(previous.at) < SAME_TURN_MS;
+  const steps = m.steps ?? [];
   return (
     <article
       className={`chat-msg bot ${follows ? 'follows' : ''}`}
+      data-bot={m.botId ?? undefined}
       aria-label={`${m.name}, ${time}`}
     >
       {!follows && (
@@ -105,8 +126,9 @@ export const Message = memo(function Message({
         </>
       )}
       <div className="chat-text">
-        <Steps steps={m.steps ?? []} />
+        <Steps steps={steps} ms={m.ms} />
         <MessageText text={m.text} names={names} markdown />
+        <MessagePictures chatId={chatId} names={m.images ?? []} author={m.name} />
         <div className="chat-actions">
           <CopyButton text={m.text} label="Copy Message" />
           {onReply && (
@@ -120,47 +142,69 @@ export const Message = memo(function Message({
               <Codicon name="reply" />
             </button>
           )}
+          {m.ms !== undefined && steps.length === 0 && (
+            <span className="chat-took">{formatDuration(Math.max(1000, m.ms))}</span>
+          )}
         </div>
       </div>
     </article>
   );
 });
 
-/** The reply a bot is writing right now. */
-export function LiveMessage({
+/** The reply a bot is working on right now. */
+export const LiveMessage = memo(function LiveMessage({
+  chatId,
   botId,
   name,
-  live,
+  turn,
   names,
   next,
+  waiting,
 }: {
+  chatId: string;
   botId: string;
   name: string;
-  live: ChatLiveEvent | undefined;
+  turn: LiveTurn | undefined;
   names: readonly string[];
-  /** Names of the bots that speak after this one. */
-  next: readonly string[];
+  /** Who speaks after this: `Ann, Ben`. */
+  next: string;
+  /** What it has to wait for, if anything. */
+  waiting: string;
 }) {
-  const text = live?.text ?? '';
-  const steps = live?.steps ?? [];
+  const text = turn?.text ?? '';
+  const steps = turn?.steps ?? [];
+  const using = !turn?.writing && !waiting && steps.length > 0;
   return (
     // The whole reply is announced once it is done, not at every word.
-    <article className="chat-msg bot live" aria-live="off" aria-label={`${name} is writing`}>
+    <article
+      className="chat-msg bot live"
+      data-bot={botId}
+      aria-live="off"
+      aria-label={`${name} is working`}
+    >
       <span className="chat-avatar">
-        <BotBadge botId={botId} name={name} size="lg" />
+        <BotBadge botId={botId} name={name} size="lg" working />
       </span>
       <div className="chat-meta">
         <span className="chat-author">{name}</span>
-        {next.length > 0 && <span className="chat-next">Next: {next.join(', ')}</span>}
+        {turn && <Elapsed since={turn.startedAt} />}
+        {next && <span className="chat-next">Next: {next}</span>}
       </div>
-      <div className="chat-text">
-        <Steps steps={steps} now={!text} />
+      <div className={`chat-text ${turn?.writing ? 'writing' : ''}`}>
+        <Steps steps={steps} now={using} />
         {text ? (
           <MessageText text={text} names={names} markdown />
         ) : (
-          steps.length === 0 && <span className="chat-shimmer">Thinking...</span>
+          steps.length === 0 && !waiting && <span className="chat-shimmer">Thinking...</span>
         )}
+        {waiting && (
+          <div className="chat-waiting">
+            <Codicon name="clock" />
+            {waiting}
+          </div>
+        )}
+        <MessagePictures chatId={chatId} names={turn?.images ?? []} author={name} />
       </div>
     </article>
   );
-}
+});

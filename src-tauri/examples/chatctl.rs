@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use agentdeck_lib::core::NoopEvents;
 use agentdeck_lib::core::chat::{
-    BotRunner, BotTurn, ChatKind, ChatService, ChatState, CreateChatRequest, LiveTurn, MessageKind,
-    TurnError,
+    BotModel, BotRights, BotRunner, BotTurn, ChatKind, ChatService, ChatState, CreateChatRequest,
+    MessageKind, Reply, TurnError, TurnHost,
 };
 use agentdeck_lib::core::chat_claude::ClaudeBotRunner;
 use agentdeck_lib::core::config::AppPaths;
@@ -39,19 +39,19 @@ impl BotRunner for RealAccounts {
         &self,
         turn: &BotTurn,
         cancel: &AtomicBool,
-        live: &dyn Fn(&LiveTurn),
-    ) -> Result<String, TurnError> {
+        host: &dyn TurnHost,
+    ) -> Result<Reply, TurnError> {
         let mut turn = turn.clone();
         let dir = self.root.profile_dir(&turn.profile.name);
         turn.profile.config_dir = dir.to_string_lossy().into_owned();
-        self.claude.reply(&turn, cancel, live)
+        self.claude.reply(&turn, cancel, host)
     }
 }
 
 fn talk(svc: &ChatService, req: CreateChatRequest, text: &str) -> AppResult<()> {
     let id = svc.chat_create(req)?.summary.id;
     println!("\n== {} ==", svc.chat_get(&id)?.summary.name);
-    svc.chat_send(&id, text)?;
+    svc.chat_send(&id, text, &[])?;
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut shown = 0;
     let mut stopped = false;
@@ -67,7 +67,7 @@ fn talk(svc: &ChatService, req: CreateChatRequest, text: &str) -> AppResult<()> 
         }
         let replies = chat.messages.iter().filter(|m| m.kind == MessageKind::Bot);
         if !stopped && (replies.count() >= MAX_REPLIES || Instant::now() > deadline) {
-            svc.chat_stop(&id)?;
+            svc.chat_stop(&id, None)?;
             stopped = true;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -97,9 +97,26 @@ fn run(home: &PathBuf, a: &str, b: &str) -> AppResult<()> {
             root,
             claude: ClaudeBotRunner::new(Arc::new(SystemRunner)),
         }),
+        home.clone(),
     );
-    let coder = svc.bot_save(None, "Coder", "Writes code", a, false)?;
-    let reviewer = svc.bot_save(None, "Reviewer", "Finds bugs in code", b, false)?;
+    let coder = svc.bot_save(
+        None,
+        "Coder",
+        "Writes code",
+        a,
+        BotRights::default(),
+        &[],
+        &BotModel::default(),
+    )?;
+    let reviewer = svc.bot_save(
+        None,
+        "Reviewer",
+        "Finds bugs in code",
+        b,
+        BotRights::default(),
+        &[],
+        &BotModel::default(),
+    )?;
     let chat = |kind, name: &str| CreateChatRequest {
         kind,
         name: Some(name.to_string()),

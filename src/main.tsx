@@ -4,6 +4,10 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
 import './chat/chat.css';
+import './chat/pictures.css';
+import './chat/team.css';
+import './chat/ask.css';
+import './chat/tasks.css';
 import './search.css';
 import './themes/themes.css';
 

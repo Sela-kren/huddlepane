@@ -2,6 +2,7 @@
  * Startup: load settings, environment, accounts, sessions and the saved
  * layout; subscribe to backend events; wire stores to the terminal registry.
  */
+import { ignoreFileDrops } from '../chat/drop';
 import {
   envCheck,
   layoutLoad,
@@ -188,6 +189,7 @@ export async function bootstrap(): Promise<() => void> {
   cleanups.push(startLayoutAutosave());
   cleanups.push(startNotifications());
   cleanups.push(startUnread());
+  cleanups.push(ignoreFileDrops());
 
   offerImportOnce().catch((err: unknown) => console.warn('agents_detect failed', err));
 

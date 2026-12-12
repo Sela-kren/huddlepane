@@ -43,6 +43,8 @@ export interface ChatDraft {
   name: string;
   cwd: string;
   botIds: string[];
+  /** Delete pictures and bot files after this many days; null keeps them. */
+  cleanDays?: number | null;
 }
 
 export interface ChatDialogState {
@@ -55,13 +57,16 @@ export interface ChatDialogState {
 export type DialogState =
   | ChatDialogState
   /** `returnTo`: the chat dialog to go back to, with the new bot picked. */
-  | { kind: 'bot'; bot?: Bot; returnTo?: ChatDialogState }
+  | { kind: 'bot'; bot?: Bot; copyOf?: Bot; returnTo?: ChatDialogState }
   | { kind: 'newSession'; preset?: NewSessionPreset }
   /** `newSession`: go on to start a session on the new machine. */
   | { kind: 'machine'; machine?: Machine; newSession?: boolean }
   | { kind: 'addAccount' }
   | { kind: 'importAccounts'; found: DetectedAgent[] }
   | { kind: 'searchTerminals' }
+  | { kind: 'chatHelp' }
+  /** The pictures of a chat, starting with the one called `name`. */
+  | { kind: 'pictures'; chatId: string; name: string }
   | { kind: 'accountAdded'; profile: Profile }
   | {
       kind: 'confirm';

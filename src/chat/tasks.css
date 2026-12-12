@@ -1,0 +1,171 @@
+/* The task list at the top of the team panel. */
+
+.tasks {
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.tasks:focus-visible {
+  outline: none;
+}
+.tasks-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 0 0 0 4px;
+}
+.tasks-head h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tasks-empty {
+  margin: 0 4px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.tasks-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-left: 2px;
+}
+.tasks-add {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px 0 4px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.tasks-add:hover {
+  background: var(--toolbar-hover);
+  color: var(--fg);
+}
+.task-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 2px 6px 4px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.task.doing {
+  background: color-mix(in srgb, var(--working) 8%, transparent);
+}
+.task-state {
+  display: inline-flex;
+  flex: none;
+  height: 19px;
+  align-items: center;
+  color: var(--dim);
+}
+.task.doing .task-state,
+.task.done .task-state {
+  color: var(--working);
+}
+/* Calmer than the other spinners. */
+.task .codicon.codicon-modifier-spin {
+  animation-duration: 3s;
+}
+.task-main {
+  flex: 1;
+  min-width: 0;
+}
+.task-title {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.task.done .task-title {
+  color: var(--dim);
+}
+.task-number {
+  margin-right: 2px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.task-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.task-info .acct-badge + span {
+  overflow-wrap: anywhere;
+}
+.task-after {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.task-picture {
+  width: 96px;
+  margin-top: 6px;
+}
+.task-picture .chat-picture {
+  border-radius: 6px;
+}
+.task-review {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.task-stuck {
+  margin-top: 6px;
+  color: var(--dim);
+}
+.task-stuck .task-review {
+  margin-top: 6px;
+}
+.task-more {
+  opacity: 0;
+}
+.task:hover .task-more,
+.task:focus-within .task-more {
+  opacity: 1;
+}
+@media (hover: none) {
+  .task-more {
+    opacity: 1;
+  }
+}
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.task-form textarea.input {
+  height: auto;
+  padding: 4px 6px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.task-form .hint {
+  font-size: 12px;
+  color: var(--dim);
+}
+.task-form .task-review {
+  margin-top: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task .codicon.codicon-modifier-spin {
+    animation: none;
+  }
+}

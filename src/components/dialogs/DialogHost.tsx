@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import { reportError } from '../../app/commands';
 import { useUiStore, type DialogState } from '../../stores/ui';
+import { ChatHelp } from '../../chat/ChatHelp';
+import { Lightbox } from '../../chat/Lightbox';
 import { SearchTerminals } from '../../terminal/SearchTerminals';
 import { AccountAddedDialog, AddAccountDialog } from './AccountDialogs';
 import { BotDialog } from './BotDialog';
@@ -71,11 +73,23 @@ export function DialogHost() {
     case 'accountAdded':
       return <AccountAddedDialog profile={dialog.profile} />;
     case 'bot':
-      return <BotDialog bot={dialog.bot} returnTo={dialog.returnTo} />;
+      // A copy is a new form, not the one of the bot it came from.
+      return (
+        <BotDialog
+          key={dialog.copyOf ? `copy-${dialog.copyOf.id}` : (dialog.bot?.id ?? 'new')}
+          bot={dialog.bot}
+          copyOf={dialog.copyOf}
+          returnTo={dialog.returnTo}
+        />
+      );
     case 'chat':
       return <ChatDialog chat={dialog.chat} draft={dialog.draft} />;
     case 'searchTerminals':
       return <SearchTerminals />;
+    case 'chatHelp':
+      return <ChatHelp />;
+    case 'pictures':
+      return <Lightbox chatId={dialog.chatId} name={dialog.name} />;
     case 'confirm':
       return <ConfirmDialog d={dialog} />;
   }

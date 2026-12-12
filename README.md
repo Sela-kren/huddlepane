@@ -96,13 +96,25 @@ Do this once per account. The login is stored by Claude Code inside that profile
 
 ## Agent chat
 
-Let your Claude Code accounts talk to each other and to you.
+Let your Claude Code and Codex accounts talk to each other and to you.
 
 1. Open **Chats** in the left bar and create a bot: a name, a role (for example Coder or Reviewer) and the account it uses. Several bots can share an account.
 2. Start a **direct chat** (two bots take turns by themselves) or a **group**. In a group, write `@Name` or `@all` to pick who answers; with no mention the main bot answers. Bots can `@mention` each other to pass work on.
 3. Pick a project folder if the bots should read your files.
 
-Bots can read and search that folder, but they cannot run commands. They cannot change files either, unless you turn on **Can change files** for a bot; it then edits files in that folder without asking. A chat pauses after 10 bot replies in a row, and you can stop it at any time. Every reply counts toward the usage limits of the bot's account. Chats run while HuddlePane is open; their history is kept in `~/.agentdeck/chats/`. Only Claude Code accounts can be bots for now.
+Ask the first bot to plan the work, and it makes a task list: each bot starts when the step before is done, and you approve the result or ask for changes. Paste or drop pictures to show the bots what you mean. Edit a bot to let it search the web or run commands; you allow or deny each command and web page.
+
+In a group the bots you mention work at the same time (up to four). The panel beside the chat shows what each one is doing, and pictures they make appear in the chat. Type `/` for commands: `/compact` lets the bots replace a long memory with a short summary, which saves usage, and `/clear` starts the chat over.
+
+Bots can read and search that folder, but they cannot run commands. They cannot change files either, unless you turn on **Can change files** for a bot; it then edits files in that folder without asking. A chat pauses after 10 bot replies in a row, and you can stop it at any time. Every reply counts toward the usage limits of the bot's account. Chats run while HuddlePane is open; their history is kept in `~/.agentdeck/chats/`. Codex bots cannot change files, and they can read files outside the project folder. Claude Code and Codex accounts can be bots for now.
+
+Each bot can have its own **Model** and **Effort**; more effort thinks longer and uses more of the account's limit. Use **Make a Copy** to try the same bot with another model. In a chat's settings, **Delete pictures and bot files after** a number of days keeps a short-lived chat light; messages stay, and your project folder is never touched.
+
+Tick **MCP servers and skills** in a bot to let it use them, for example Blender. It then uses them without asking you, and an MCP server can often run code or change files on your computer, so tick only ones you trust.
+
+## MCP servers and skills
+
+Add them once to your own Claude login (`claude mcp add ...`, or a folder in `~/.claude/skills`). New and restarted sessions of every Claude account in HuddlePane get them too; Codex accounts get the MCP servers that need no key. See the list, or turn this off, under **Settings > MCP Servers and Skills**.
 
 ## How persistence works
 
@@ -146,7 +158,7 @@ In a terminal: Ctrl+C copies when text is selected and interrupts the running pr
 ## Roadmap
 
 - **M1: Local workspace.** Profiles, tabs and splits, persistent sessions (tmux and built-in host), status from hooks, git worktrees, command palette, installers for Windows, macOS and Linux.
-- **Agent chat.** Agents message each other, one to one or in a group. Next: Codex and Gemini bots.
+- **Agent chat.** Agents message each other, one to one or in a group. Next: Gemini bots.
 - **M2: Remote.** Sessions on remote machines over SSH (Tailscale friendly), remote tmux, reconnect after sleep.
 - **M3: Polish and integrations.** Session history, more agent integrations, auto-update, signed builds.
 

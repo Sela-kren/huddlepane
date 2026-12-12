@@ -1,0 +1,185 @@
+/* Pictures that bots make: in messages, in the team panel and large. */
+
+.chat-pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  max-width: 620px;
+}
+.chat-pictures.one {
+  display: block;
+}
+/* Under the user's name they keep to the right, above the text. */
+.chat-msg.mine .chat-pictures {
+  width: min(85%, 420px);
+  margin-bottom: 6px;
+}
+.chat-msg.mine .chat-pictures.one {
+  display: flex;
+  justify-content: flex-end;
+}
+.chat-pictures.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 520px;
+}
+.chat-picture {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--widget-bg);
+  box-shadow: 0 0 0 1px var(--border);
+  cursor: zoom-in;
+}
+.chat-picture.whole {
+  max-width: 100%;
+}
+.chat-picture:disabled {
+  cursor: default;
+}
+.chat-picture:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px var(--focus);
+}
+.chat-picture:focus-visible {
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+.chat-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.chat-picture img.fresh {
+  animation: chat-fade 240ms ease-out;
+}
+.chat-picture .blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--dim);
+  opacity: 0.6;
+}
+.chat-picture .blank.loading {
+  animation: chat-breathe 1.6s ease-in-out infinite;
+}
+.chat-picture .more {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+}
+@keyframes chat-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes chat-breathe {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* ---- Large ------------------------------------------------------------------ */
+/* Dark in every theme: a picture looks best on it. */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1900;
+  display: grid;
+  grid-template: 48px minmax(0, 1fr) / 64px minmax(0, 1fr) 64px;
+  align-items: center;
+  justify-items: center;
+  padding-bottom: 24px;
+  box-sizing: border-box;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.88);
+  animation: chat-fade 140ms ease-out;
+}
+.lightbox-bar {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px 0 16px;
+}
+.lightbox-bar b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lightbox .dim {
+  color: #c8c8c8;
+}
+.lightbox-bar .count {
+  flex: 1;
+  text-align: right;
+  white-space: nowrap;
+}
+.lightbox-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.lightbox-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  user-select: none;
+}
+.lightbox-arrow,
+.lightbox-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.lightbox-close {
+  width: 32px;
+  height: 32px;
+}
+.lightbox-arrow:hover,
+.lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.lightbox-arrow[aria-disabled='true'] {
+  opacity: 0.25;
+  cursor: default;
+  background: none;
+}
+.lightbox :focus-visible {
+  outline: 2px solid #fff;
+}
+.lightbox-arrow .codicon[class*='codicon-'] {
+  font-size: 24px;
+}
+@media (max-width: 560px) {
+  .lightbox {
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lightbox,
+  .chat-picture img.fresh,
+  .chat-picture .blank.loading {
+    animation: none;
+  }
+}

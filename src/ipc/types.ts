@@ -101,6 +101,8 @@ export interface Settings {
   notifyInput: boolean;
   /** Desktop notification when a session finishes work. */
   notifyFinished: boolean;
+  /** Sessions start with the MCP servers and skills of the user's own Claude login. */
+  shareTools: boolean;
 }
 
 /** Error codes returned by every command. Treat unknown codes as `internal`. */
@@ -206,6 +208,20 @@ export interface CreateRemoteSessionArgs {
   command?: string;
 }
 
+// ---- MCP servers and skills -------------------------------------------------
+
+/** An MCP server or a skill of the user's own Claude login. */
+export interface ToolInfo {
+  /** `mcp:blender`, `skill:blender-3d`. */
+  id: string;
+  kind: 'mcp' | 'skill';
+  name: string;
+  /** The program or host of a server, the description of a skill. May be empty. */
+  detail: string;
+  /** The only project folder a server is set up for. `null` = everywhere. */
+  folder: string | null;
+}
+
 // ---- chats -----------------------------------------------------------------
 
 /** A chat bot: a name and a role that runs with one Claude account. */
@@ -219,6 +235,28 @@ export interface Bot {
   profile: string;
   /** May change files, in chats that have a project folder. */
   canEdit: boolean;
+  /** May run commands in chats that have a project folder. Asks before each one. */
+  canRun: boolean;
+  /** May search the web. Asks before it opens a page. */
+  canSearch: boolean;
+  /** Ids of the MCP servers and skills it may use. Some may be gone by now. */
+  tools: string[];
+  /** The model it runs on, such as `opus`. Absent: the account's default. */
+  model?: string;
+  /** How hard it thinks, such as `high`. Absent: the model's default. */
+  effort?: string;
+}
+
+/** A model a bot can pick (`bot_models`). */
+export interface ModelChoice {
+  /** What the agent is given, such as `opus` or `gpt-6.2-sol`. */
+  id: string;
+  name: string;
+  description: string;
+  /** Effort levels it takes, lowest first. */
+  efforts: string[];
+  /** The level it uses when none is picked, when known. */
+  defaultEffort: string | null;
 }
 
 /** `direct`: one or two bots, two take turns. `group`: bots answer when mentioned. */
@@ -241,15 +279,21 @@ export interface ChatMessage {
   at: string;
   /** What the bot did before it answered. */
   steps?: BotStep[];
+  /** Names of the pictures that the author made or added, for `chat_image`. */
+  images?: string[];
+  /** How long the bot took, in ms. */
+  ms?: number;
 }
 
 /** One tool a bot used, e.g. `Read` of `src/app.ts`. */
 export interface BotStep {
   tool: string;
-  /** The file (relative to the chat's folder) or the search. May be empty. */
+  /** The file (relative to the chat's folder), search, command or URL. May be empty. */
   target: string;
   /** It was refused or did not work. */
   failed: boolean;
+  /** The file or folder it looked for does not exist. That is no failure. */
+  missing?: boolean;
 }
 
 export interface ChatSummary {
@@ -261,19 +305,62 @@ export interface ChatSummary {
   /** In order; the first is the main bot of a group. */
   botIds: string[];
   state: ChatState;
-  /** The bot writing right now. */
-  workingBotId: string | null;
+  /** The bots writing right now: several in a group, at most one in a direct chat. */
+  workingBotIds: string[];
   /** Bots due to speak next, in order. */
   queuedBotIds: string[];
+  /** What working bots wait for the user to allow. */
+  asks: ChatAsk[];
   lastMessage: ChatMessage | null;
-  /** Messages that are not from the user. Only grows. */
+  /** Messages that are not from the user. Grows, until the chat is cleared. */
   replyCount: number;
   createdAt: string;
+  /** Pictures and bot files older than this many days are deleted. `null`: kept. */
+  cleanDays: number | null;
 }
 
 export interface ChatDetail extends ChatSummary {
   messages: ChatMessage[];
+  /** Work that was split up, in a group. */
+  tasks: ChatTask[];
 }
+
+/** A bot asks before it does something. */
+export interface ChatAsk {
+  id: string;
+  botId: string;
+  kind: 'command' | 'file' | 'site';
+  /** The command, path, or host or URL. */
+  text: string;
+  /** Why, in the words of the bot. May be empty. */
+  note: string;
+  /** RFC 3339 timestamp. */
+  at: string;
+}
+
+export type ChatTaskState = 'todo' | 'doing' | 'done';
+
+export interface ChatTask {
+  id: number;
+  title: string;
+  /** Who does it. `null` = nobody yet. */
+  botId: string | null;
+  /** Ids of the tasks that must be done first. */
+  after: number[];
+  state: ChatTaskState;
+  images: string[];
+  /** The user said that it is good. */
+  approved: boolean;
+}
+
+/** Argument of `chat_task`. */
+export type ChatTaskChange =
+  | { type: 'add'; title: string; botId: string | null; after: number[] }
+  | { type: 'set'; taskId: number; state: ChatTaskState }
+  | { type: 'approve'; taskId: number }
+  /** Open it again and tell the bot what to change. */
+  | { type: 'redo'; taskId: number; text: string }
+  | { type: 'remove'; taskId: number };
 
 /** Arguments of `bot_save`. */
 export interface SaveBotArgs {
@@ -283,6 +370,12 @@ export interface SaveBotArgs {
   role: string;
   profile: string;
   canEdit: boolean;
+  canRun: boolean;
+  canSearch: boolean;
+  tools: string[];
+  /** Empty or absent: the account's default. */
+  model?: string;
+  effort?: string;
 }
 
 /** Arguments of `chat_create`. */
@@ -320,6 +413,12 @@ export interface ChatLiveEvent {
   botId: string;
   text: string;
   steps: BotStep[];
+  /** Names of pictures, see `ChatMessage.images`. */
+  images: string[];
+  /** When the turn started, in ms since 1970. */
+  startedAt: number;
+  /** It may go on once this other bot has finished in that program. */
+  waiting: { tool: string; botId: string } | null;
 }
 
 /** A desktop notification was clicked. `target` is the tab id given to `notify_show`. */

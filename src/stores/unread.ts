@@ -1,5 +1,5 @@
 /**
- * Unread chat messages. Only `ChatSummary.replyCount` grows with bot replies,
+ * Unread chat messages. `ChatSummary.replyCount` grows only with bot replies,
  * errors and notices, so "read up to here" is one number per chat. The numbers
  * are kept in localStorage: they belong to this window, not to the chat.
  */
@@ -25,7 +25,7 @@ export function unreadCount(chat: Counted, read: ReadCounts): number {
 /**
  * The marks after looking at the chats in `seen`: those are read to the end,
  * new chats get a mark and deleted chats lose theirs. Returns `read` itself
- * when nothing changed. Marks never go down, so a late answer from the backend
+ * when nothing changed. Marks only go back to 0 (a cleared chat), so a late answer from the backend
  * cannot bring a badge back.
  */
 export function updateRead(
@@ -35,7 +35,8 @@ export function updateRead(
 ): ReadCounts {
   const next: Record<string, number> = {};
   for (const c of chats) {
-    const mark = read[c.id] ?? c.replyCount;
+    // A chat that was cleared starts over.
+    const mark = c.replyCount === 0 ? 0 : (read[c.id] ?? c.replyCount);
     next[c.id] = seen.has(c.id) ? Math.max(mark, c.replyCount) : mark;
   }
   const ids = Object.keys(next);

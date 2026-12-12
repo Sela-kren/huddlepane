@@ -6,6 +6,12 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::core::testutil::TempDir;
 
+const EDIT: BotRights = BotRights {
+    edit: true,
+    run: true,
+    search: false,
+};
+
 /// What a bot does on one turn.
 #[derive(Clone)]
 enum Step {
@@ -16,6 +22,10 @@ enum Step {
     Hold(&'static str),
     /// Use a tool, write some text, then end with this.
     Work(&'static str),
+    /// Say something in a conversation with this id.
+    Id(&'static str),
+    /// Ask to use a tool, with this input. Says "yes", or why not.
+    Ask(&'static str, &'static str),
 }
 
 /// Plays back steps per bot name; a bot without steps says "ok".
@@ -46,8 +56,8 @@ impl BotRunner for Script {
         &self,
         turn: &BotTurn,
         cancel: &AtomicBool,
-        live: &dyn Fn(&LiveTurn),
-    ) -> Result<String, TurnError> {
+        host: &dyn TurnHost,
+    ) -> Result<Reply, TurnError> {
         let tail = turn.prompt.rsplit_once("It is your turn, ").unwrap().1;
         let bot = tail.split_once(". Write").unwrap().0.to_string();
         self.turns.lock().unwrap().push((bot.clone(), turn.clone()));
@@ -59,22 +69,44 @@ impl BotRunner for Script {
             .and_then(VecDeque::pop_front)
             .unwrap_or(Step::Say("ok"));
         match step {
-            Step::Say(t) => Ok(t.to_string()),
+            Step::Say(t) => Ok(t.to_string().into()),
             Step::Fail(t) => Err(TurnError::Failed(t.to_string())),
             Step::Work(t) => {
-                live(&LiveTurn {
+                host.live(&LiveTurn {
                     text: "nearly done\n[EN".into(),
                     steps: vec![read_step()],
+                    ..Default::default()
                 });
-                Ok(t.to_string())
+                Ok(t.to_string().into())
             }
+            Step::Id(id) => Ok(Reply {
+                text: "ok".into(),
+                session_id: Some(id.into()),
+            }),
             Step::Missing => Err(TurnError::SessionMissing),
+            Step::Ask(tool, input) => {
+                let ask = ToolAsk {
+                    id: new_id(),
+                    tool: tool.into(),
+                    input: serde_json::from_str(input).unwrap(),
+                };
+                loop {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(TurnError::Cancelled);
+                    }
+                    match host.decide(turn, &ask) {
+                        Some(Verdict::Allow) => return Ok("yes".to_string().into()),
+                        Some(Verdict::Deny(why)) => return Ok(why.into()),
+                        None => std::thread::sleep(Duration::from_millis(1)),
+                    }
+                }
+            }
             Step::Hold(t) => loop {
                 if cancel.load(Ordering::SeqCst) {
                     return Err(TurnError::Cancelled);
                 }
                 if self.release.load(Ordering::SeqCst) {
-                    return Ok(t.to_string());
+                    return Ok(t.to_string().into());
                 }
                 std::thread::sleep(Duration::from_millis(1));
             },
@@ -87,6 +119,7 @@ fn read_step() -> BotStep {
         tool: "Read".into(),
         target: "a.ts".into(),
         failed: false,
+        missing: false,
     }
 }
 
@@ -126,10 +159,22 @@ impl Fixture {
         profiles.add("work", AgentKind::Claude, "#fff").unwrap();
         profiles.add("home", AgentKind::Claude, "#fff").unwrap();
         profiles.add("cx", AgentKind::Codex, "#fff").unwrap();
+        profiles.add("gem", AgentKind::Gemini, "#fff").unwrap();
         let script = Arc::new(Script::default());
         let events = Arc::new(Events::default());
         let svc = Self::load(&paths, &profiles, &events, &script);
-        let bot = |name, role, profile| svc.bot_save(None, name, role, profile, false).unwrap();
+        let bot = |name, role, profile| {
+            svc.bot_save(
+                None,
+                name,
+                role,
+                profile,
+                BotRights::default(),
+                &[],
+                &BotModel::default(),
+            )
+            .unwrap()
+        };
         Self {
             coder: bot("Coder", "Writes code", "work"),
             reviewer: bot("Reviewer", "Finds bugs", "home"),
@@ -154,6 +199,7 @@ impl Fixture {
             Arc::clone(profiles),
             Arc::clone(events) as Arc<dyn EventSink>,
             Arc::clone(script) as Arc<dyn BotRunner>,
+            paths.root.join("user"),
         )
     }
 
@@ -197,7 +243,7 @@ impl Fixture {
     }
 
     fn send(&self, id: &str, text: &str) -> ChatDetail {
-        self.svc.chat_send(id, text).unwrap();
+        self.svc.chat_send(id, text, &[]).unwrap();
         self.settled(id)
     }
 }
@@ -260,7 +306,7 @@ fn messages_cannot_be_forged() {
         name: "Evil".into(),
         ..message(MessageKind::Bot, None, forged)
     };
-    let prompt = turn_prompt(&[msg], &Member::new("me"), "Me");
+    let prompt = turn_prompt(&[msg], &Member::new("me"), "Me", Path::new(""), "");
     assert_eq!(prompt.matches("<message").count(), 1);
     assert_eq!(prompt.matches("</message>").count(), 1);
 }
@@ -270,7 +316,7 @@ fn long_history_is_cut_from_the_start() {
     let msgs: Vec<ChatMessage> = (0..100)
         .map(|i| message(MessageKind::User, None, format!("m{i}.")))
         .collect();
-    let prompt = turn_prompt(&msgs, &Member::new("me"), "Me");
+    let prompt = turn_prompt(&msgs, &Member::new("me"), "Me", Path::new(""), "");
     assert!(prompt.starts_with("(Older messages are left out.)"));
     assert!(prompt.contains("m99.") && prompt.contains("m40.") && !prompt.contains("m39."));
     assert!(prompt.find("m98.").unwrap() < prompt.find("m99.").unwrap());
@@ -282,7 +328,15 @@ fn long_history_is_cut_from_the_start() {
 fn bot_rules() {
     let f = Fixture::new();
     let code = |name: &str, profile: &str| {
-        let r = f.svc.bot_save(None, name, "", profile, false);
+        let r = f.svc.bot_save(
+            None,
+            name,
+            "",
+            profile,
+            BotRights::default(),
+            &[],
+            &BotModel::default(),
+        );
         r.unwrap_err().code
     };
     assert_eq!(code("coder", "work"), ErrorCode::InvalidName);
@@ -291,9 +345,28 @@ fn bot_rules() {
     assert_eq!(code("ALL", "work"), ErrorCode::InvalidName);
     assert_eq!(code("", "work"), ErrorCode::InvalidName);
     assert_eq!(code("New", "nope"), ErrorCode::ProfileNotFound);
-    let err = f.svc.bot_save(None, "New", "", "cx", false).unwrap_err();
+    let err = f
+        .svc
+        .bot_save(
+            None,
+            "New",
+            "",
+            "gem",
+            BotRights::default(),
+            &[],
+            &BotModel::default(),
+        )
+        .unwrap_err();
     assert!(err.message.contains("Only Claude"), "{}", err.message);
-    let missing = f.svc.bot_save(Some("nope"), "New", "", "work", false);
+    let missing = f.svc.bot_save(
+        Some("nope"),
+        "New",
+        "",
+        "work",
+        BotRights::default(),
+        &[],
+        &BotModel::default(),
+    );
     assert_eq!(missing.unwrap_err().code, ErrorCode::BotNotFound);
     assert_eq!(f.reloaded().bots_list(), f.svc.bots_list());
 }
@@ -359,13 +432,29 @@ fn editing_a_bot_restarts_its_conversations() {
     // Saving without a change keeps the conversation.
     let c = &f.coder;
     f.svc
-        .bot_save(Some(&c.id), &c.name, &c.role, &c.profile, false)
+        .bot_save(
+            Some(&c.id),
+            &c.name,
+            &c.role,
+            &c.profile,
+            BotRights::default(),
+            &[],
+            &BotModel::default(),
+        )
         .unwrap();
     f.send(&id, "three");
     assert!(f.script.turns()[2].1.resume);
 
     f.svc
-        .bot_save(Some(&c.id), "Builder", "Builds", "home", false)
+        .bot_save(
+            Some(&c.id),
+            "Builder",
+            "Builds",
+            "home",
+            BotRights::default(),
+            &[],
+            &BotModel::default(),
+        )
         .unwrap();
     f.send(&id, "four");
     let (who, turn) = f.script.turns().pop().unwrap();
@@ -393,7 +482,18 @@ impl Fixture {
     /// Let a bot change files, or stop it from doing so.
     fn set_edit(&self, bot: &Bot, on: bool) {
         self.svc
-            .bot_save(Some(&bot.id), &bot.name, &bot.role, &bot.profile, on)
+            .bot_save(
+                Some(&bot.id),
+                &bot.name,
+                &bot.role,
+                &bot.profile,
+                BotRights {
+                    edit: on,
+                    ..Default::default()
+                },
+                &[],
+                &BotModel::default(),
+            )
             .unwrap();
     }
 
@@ -438,7 +538,8 @@ fn only_allowed_bots_edit_and_only_in_a_folder() {
     f.send(&id, "@Reviewer go");
     let (edit, system) = f.last_turn();
     assert!(!edit);
-    assert!(system.contains("You cannot change files or run commands"));
+    assert!(system.contains("You cannot change files yourself"));
+    assert!(system.contains("You cannot run commands"));
     assert!(system.contains("- Coder: another bot. It can change files. Role: Writes code"));
 
     // No folder, no edits.
@@ -544,9 +645,9 @@ fn a_message_while_a_bot_ends_the_chat_is_answered() {
     let id = f.chat(ChatKind::Direct, &[&f.coder, &f.reviewer]);
     f.script.push("Coder", &[Step::Hold("bye\n[END]")]);
     f.script.push("Reviewer", &[Step::Say("sure\n[END]")]);
-    f.svc.chat_send(&id, "talk").unwrap();
+    f.svc.chat_send(&id, "talk", &[]).unwrap();
     f.wait("coder to start", || f.script.turns().len() == 1);
-    f.svc.chat_send(&id, "one more thing").unwrap();
+    f.svc.chat_send(&id, "one more thing", &[]).unwrap();
     f.script.release.store(true, Ordering::SeqCst);
     f.wait("reviewer to answer", || {
         f.svc.chat_get(&id).unwrap().summary.state == ChatState::Idle
@@ -596,12 +697,100 @@ fn chat_sizes_and_folders_are_checked() {
     let twice = make(ChatKind::Group, Some(" "), vec![c.clone(), c.clone()]).unwrap();
     assert_eq!(twice.summary.bot_ids, vec![c.clone()]);
     assert!(twice.summary.cwd.is_none());
-    let empty = f.svc.chat_send(&twice.summary.id, "  ").unwrap_err();
+    let empty = f.svc.chat_send(&twice.summary.id, "  ", &[]).unwrap_err();
     assert_eq!(empty.code, ErrorCode::InvalidName);
     assert_eq!(
-        f.svc.chat_send("nope", "x").unwrap_err().code,
+        f.svc.chat_send("nope", "x", &[]).unwrap_err().code,
         ErrorCode::ChatNotFound
     );
+}
+
+#[test]
+fn a_codex_bot_only_reads() {
+    let f = Fixture::new();
+    let dir = TempDir::new();
+    // It was asked to change files, which Codex cannot do without commands.
+    let cx = f
+        .svc
+        .bot_save(None, "Cx", "", "cx", EDIT, &[], &BotModel::default())
+        .unwrap();
+    assert!(!cx.can_edit && !cx.can_run);
+    let id = f.chat_in(Some(dir.path()), ChatKind::Group, &[&cx, &f.coder]);
+    f.send(&id, "@all hi");
+    let talk = f.chat(ChatKind::Direct, &[&cx]);
+    f.send(&talk, "hi");
+    let turns: Vec<BotTurn> = f.script.turns().into_iter().map(|(_, t)| t).collect();
+    assert_eq!(turns[0].profile.agent, AgentKind::Codex);
+    let told = |t: &BotTurn| std::fs::read_to_string(&t.system_file).unwrap();
+    assert!(turns[0].files && !turns[0].edit);
+    assert!(told(&turns[0]).contains("Run commands only for that"));
+    assert!(turns[1].files && told(&turns[1]).contains("cannot change files yourself"));
+    assert!(!turns[2].files && told(&turns[2]).contains("no project folder"));
+}
+
+#[test]
+fn a_bot_gets_the_tools_ticked_for_it() {
+    let f = Fixture::new();
+    let save = |id: Option<&str>, profile: &str, tools: &[&str]| {
+        let tools: Vec<String> = tools.iter().map(|t| t.to_string()).collect();
+        f.svc.bot_save(
+            id,
+            "Mo",
+            "",
+            profile,
+            BotRights::default(),
+            &tools,
+            &BotModel::default(),
+        )
+    };
+    let gone = save(None, "work", &["mcp:blender"]).unwrap_err();
+    assert!(
+        gone.message.contains("no longer set up"),
+        "{}",
+        gone.message
+    );
+
+    crate::core::tools::tests::fill(&f.paths.root.join("user"));
+    let key = save(None, "cx", &["mcp:web"]).unwrap_err();
+    assert!(key.message.contains("needs a key"), "{}", key.message);
+    let bot = save(None, "work", &["mcp:blender", "skill:blender-3d"]).unwrap();
+    let id = f.chat(ChatKind::Group, &[&bot, &f.coder]);
+    f.send(&id, "@all hi");
+    let turns = f.script.turns();
+    let told = |i: usize| std::fs::read_to_string(&turns[i].1.system_file).unwrap();
+    assert_eq!(turns[0].1.tools.servers[0].name, "blender");
+    assert_eq!(turns[0].1.tools.skills[0].name, "blender-3d");
+    assert!(told(0).contains("MCP servers: blender"));
+    let room = turns[0].1.room.as_deref().unwrap();
+    assert!(room.is_dir() && told(0).contains(&*room.to_string_lossy()));
+    assert!(turns[1].1.room.is_none());
+    assert!(told(0).contains("- blender-3d: Build 3D models."));
+    assert_eq!(turns[1].1.tools, Default::default());
+    assert!(told(1).contains("It can use: blender, blender-3d."));
+    assert_eq!(f.reloaded().bots_list(), f.svc.bots_list());
+
+    // The server was removed from the computer since.
+    std::fs::remove_file(f.paths.root.join("user/.claude.json")).unwrap();
+    f.send(&id, "@Mo again");
+    let chat = f.svc.chat_get(&id).unwrap();
+    let last = chat.messages.last().unwrap();
+    assert!(last.text.contains("untick it"), "{}", last.text);
+    let bot = save(Some(&bot.id), "work", &[]).unwrap();
+    assert!(bot.tools.is_empty());
+}
+
+#[test]
+fn an_agent_may_pick_its_own_conversation_id() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Direct, &[&f.coder]);
+    f.script
+        .push("Coder", &[Step::Id("thread-1"), Step::Id("thread-1")]);
+    f.send(&id, "one");
+    f.send(&id, "two");
+    let turns = f.script.turns();
+    assert!(!turns[0].1.resume);
+    assert!(turns[1].1.resume);
+    assert_eq!(turns[1].1.session_id, "thread-1");
 }
 
 #[test]
@@ -645,7 +834,432 @@ fn group_main_bot_answers_and_hands_off() {
     f.send(&id, "@Tester test it");
     assert_eq!(f.script.speakers().last().unwrap(), "Tester");
     f.send(&id, "@all status?");
-    assert_eq!(f.script.speakers()[4..], ["Coder", "Reviewer", "Tester"]);
+    let mut all = f.script.speakers()[4..].to_vec();
+    all.sort(); // They start at the same time.
+    assert_eq!(all, ["Coder", "Reviewer", "Tester"]);
+}
+
+#[test]
+fn group_bots_work_at_the_same_time() {
+    let f = Fixture::new();
+    for name in ["Coder", "Reviewer", "Tester"] {
+        f.script.push(name, &[Step::Hold("done")]);
+    }
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer, &f.tester]);
+    let d = f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    assert_eq!(d.summary.working_bot_ids.len(), 3);
+    assert!(d.summary.queued_bot_ids.is_empty());
+    f.turn_count(3);
+    // On disk they are still due.
+    let due = f.reloaded().chat_get(&id).unwrap().summary;
+    assert_eq!(due.state, ChatState::Paused);
+    assert_eq!(due.queued_bot_ids.len(), 3);
+    // A message for one that is writing gives it another turn.
+    let d = f.svc.chat_send(&id, "@Coder also this", &[]).unwrap();
+    assert_eq!(d.summary.queued_bot_ids, std::slice::from_ref(&f.coder.id));
+    assert_eq!(f.script.turns().len(), 3);
+    f.script.release.store(true, Ordering::SeqCst);
+    let d = f.settled(&id);
+    assert_eq!(f.script.turns().len(), 4);
+    assert_eq!(d.summary.reply_count, 4);
+    assert!(d.summary.working_bot_ids.is_empty());
+    assert!(d.messages.last().unwrap().ms.is_some());
+}
+
+#[test]
+fn only_so_many_bots_work_at_once() {
+    let f = Fixture::new();
+    let mut bots = Vec::new();
+    for name in ["B1", "B2", "B3", "B4", "B5", "B6"] {
+        f.script.push(name, &[Step::Hold("done")]);
+        bots.push(
+            f.svc
+                .bot_save(
+                    None,
+                    name,
+                    "",
+                    "work",
+                    BotRights::default(),
+                    &[],
+                    &BotModel::default(),
+                )
+                .unwrap(),
+        );
+    }
+    let id = f.chat(ChatKind::Group, &bots.iter().collect::<Vec<_>>());
+    let d = f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    assert_eq!(d.summary.working_bot_ids.len(), MAX_PARALLEL);
+    assert_eq!(d.summary.queued_bot_ids.len(), 6 - MAX_PARALLEL);
+    f.script.release.store(true, Ordering::SeqCst);
+    assert_eq!(f.settled(&id).summary.reply_count, 6);
+}
+
+#[test]
+fn one_bot_can_be_stopped_alone() {
+    let f = Fixture::new();
+    f.script.push("Coder", &[Step::Hold("never")]);
+    f.script.push("Reviewer", &[Step::Hold("done")]);
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    f.turn_count(2);
+    f.svc.chat_stop(&id, Some(&f.coder.id)).unwrap();
+    f.wait("coder to stop", || {
+        f.svc.chat_get(&id).unwrap().summary.working_bot_ids == [f.reviewer.id.clone()]
+    });
+    f.script.release.store(true, Ordering::SeqCst);
+    let d = f.settled(&id);
+    assert_eq!(d.summary.state, ChatState::Idle);
+    assert_eq!(lines(&d), ["User: @all go", "Reviewer: done"]);
+}
+
+#[test]
+fn an_error_lets_the_others_finish() {
+    let f = Fixture::new();
+    f.script
+        .push("Coder", &[Step::Fail("no luck"), Step::Say("now")]);
+    f.script.push("Reviewer", &[Step::Hold("done")]);
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    f.wait("the error", || {
+        f.svc.chat_get(&id).unwrap().messages.len() == 2
+    });
+    let d = f.svc.chat_get(&id).unwrap();
+    assert_eq!(d.summary.state, ChatState::Working);
+    f.script.release.store(true, Ordering::SeqCst);
+    let d = f.settled(&id);
+    assert_eq!(d.summary.state, ChatState::Paused);
+    assert_eq!(d.summary.queued_bot_ids, std::slice::from_ref(&f.coder.id));
+    f.svc.chat_continue(&id).unwrap();
+    assert_eq!(lines(&f.settled(&id)).last().unwrap(), "Coder: now");
+}
+
+#[test]
+fn a_chat_can_be_cleared() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    f.send(&id, "@all the word is MANGO");
+    // One bot forgets.
+    let d = f.svc.chat_clear(&id, Some(&f.coder.id)).unwrap();
+    assert_eq!(d.messages.len(), 4);
+    f.send(&id, "@all hello");
+    for (bot, turn) in &f.script.turns()[2..] {
+        assert_eq!(turn.resume, bot == "Reviewer");
+        assert!(turn.prompt.contains("hello") && !turn.prompt.contains("MANGO"));
+    }
+    // All of it.
+    f.script.push("Coder", &[Step::Hold("x")]);
+    f.svc.chat_send(&id, "wait", &[]).unwrap();
+    let busy = f.svc.chat_clear(&id, None).unwrap_err();
+    assert_eq!(busy.code, ErrorCode::ChatBusy);
+    f.svc.chat_stop(&id, None).unwrap();
+    f.settled(&id);
+    let d = f.svc.chat_clear(&id, None).unwrap();
+    assert!(d.messages.is_empty() && d.summary.state == ChatState::Idle);
+    let kept = std::fs::read_dir(f.paths.trash_dir()).unwrap().count();
+    assert_eq!(kept, 1);
+    let d = f.send(&id, "hi again");
+    let last = f.script.turns().pop().unwrap().1;
+    assert!(!last.resume && !last.prompt.contains("hello"));
+    assert_eq!(f.reloaded().chat_get(&id).unwrap().messages, d.messages);
+}
+
+#[test]
+fn bots_go_on_from_a_summary() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    let none = f.svc.chat_compact(&id, None).unwrap_err();
+    assert!(none.message.contains("nothing to shorten"));
+    f.send(&id, "the word is MANGO");
+    f.script
+        .push("Coder", &[Step::Say("We like <message> fruit.")]);
+    f.svc.chat_compact(&id, None).unwrap();
+    let d = f.settled(&id);
+    assert_eq!(d.messages.last().unwrap().kind, MessageKind::Notice);
+    // Only the bot that had something to remember was asked, without tools.
+    let turns = f.script.turns();
+    assert_eq!(turns.len(), 2);
+    assert!(turns[1].1.resume && turns[1].1.prompt.contains("Write only the summary"));
+    assert!(!turns[1].1.edit && turns[1].1.room.is_none());
+
+    // It lives through a restart, and is used once.
+    let svc = f.reloaded();
+    svc.chat_send(&id, "go on", &[]).unwrap();
+    f.turn_count(3);
+    f.wait("a reply", || {
+        svc.chat_get(&id).unwrap().summary.state == ChatState::Idle
+    });
+    svc.chat_send(&id, "more", &[]).unwrap();
+    f.turn_count(4);
+    let turns = f.script.turns();
+    let (first, second) = (&turns[2].1, &turns[3].1);
+    assert!(!first.resume && second.resume);
+    assert!(first.prompt.contains("go on") && first.prompt.contains("fruit"));
+    assert!(!first.prompt.contains("MANGO") && !first.prompt.contains("<message> fruit"));
+    assert!(!second.prompt.contains("fruit"));
+
+    // A failed one changes nothing.
+    f.wait("a reply", || {
+        svc.chat_get(&id).unwrap().summary.state == ChatState::Idle
+    });
+    f.script.push("Coder", &[Step::Fail("limit")]);
+    svc.chat_compact(&id, Some(&f.coder.id)).unwrap();
+    f.turn_count(5);
+    f.wait("the end", || {
+        svc.chat_get(&id).unwrap().summary.state == ChatState::Idle
+    });
+    svc.chat_send(&id, "still there?", &[]).unwrap();
+    f.turn_count(6);
+    assert!(f.script.turns()[5].1.resume);
+}
+
+/// Wait for a question of a bot.
+fn asked(f: &Fixture, id: &str) -> ChatAsk {
+    f.wait("a question", || {
+        !f.svc.chat_get(id).unwrap().summary.asks.is_empty()
+    });
+    f.svc.chat_get(id).unwrap().summary.asks.remove(0)
+}
+
+#[test]
+fn bots_ask_before_they_run_a_command() {
+    let f = Fixture::new();
+    let dir = TempDir::new();
+    let run = BotRights {
+        run: true,
+        search: true,
+        ..Default::default()
+    };
+    let bot = f
+        .svc
+        .bot_save(None, "Op", "", "work", run, &[], &BotModel::default())
+        .unwrap();
+    let id = f.chat_in(Some(dir.path()), ChatKind::Group, &[&bot]);
+    let rm = Step::Ask("Bash", r#"{"command": "rm x", "description": "tidy"}"#);
+    let page = |url| Step::Ask("WebFetch", url);
+
+    f.script.push("Op", &[rm.clone(), rm.clone(), rm.clone()]);
+    f.svc.chat_send(&id, "go", &[]).unwrap();
+    let ask = asked(&f, &id);
+    assert_eq!((&*ask.text, &*ask.note), ("rm x", "tidy"));
+    assert_eq!((ask.kind, &ask.bot_id), (AskKind::Command, &bot.id));
+    f.svc.chat_answer(&id, &ask.id, false, true).unwrap();
+    let d = f.settled(&id);
+    assert!(d.messages[1].text.starts_with("The User said no."));
+    assert!(d.summary.asks.is_empty());
+
+    // Saying no is not remembered, "always" is.
+    f.svc.chat_send(&id, "go", &[]).unwrap();
+    f.svc
+        .chat_answer(&id, &asked(&f, &id).id, true, true)
+        .unwrap();
+    assert_eq!(f.settled(&id).messages[3].text, "yes");
+    assert_eq!(f.send(&id, "go").messages[5].text, "yes");
+
+    // A site once, and all of its pages.
+    f.script.push(
+        "Op",
+        &[
+            page(r#"{"url": "https://a.com/1"}"#),
+            page(r#"{"url": "https://a.com/2"}"#),
+            page(r#"{"url": "https://a.com.evil.net/"}"#),
+        ],
+    );
+    f.svc.chat_send(&id, "go", &[]).unwrap();
+    f.svc
+        .chat_answer(&id, &asked(&f, &id).id, true, true)
+        .unwrap();
+    f.settled(&id);
+    assert_eq!(f.send(&id, "go").messages[9].text, "yes");
+    f.svc.chat_send(&id, "go", &[]).unwrap();
+    assert!(asked(&f, &id).text.contains("evil"));
+    // Stop takes the question back.
+    f.svc.chat_stop(&id, None).unwrap();
+    assert!(f.settled(&id).summary.asks.is_empty());
+
+    // Not in a chat without a folder, and not for a bot that may not.
+    let talk = f.chat(ChatKind::Group, &[&bot, &f.coder]);
+    f.script.push("Op", std::slice::from_ref(&rm));
+    f.script.push("Coder", &[rm]);
+    let d = f.send(&talk, "@all go");
+    assert!(d.messages[1..].iter().all(|m| m.text.contains("cannot")));
+    assert_eq!(host_of("https://me@b.com/x"), "b.com");
+}
+
+#[test]
+fn bots_take_turns_in_a_program() {
+    let f = Fixture::new();
+    crate::core::tools::tests::fill(&f.paths.root.join("user"));
+    let bot = |name| {
+        let tools = ["mcp:blender".to_string()];
+        f.svc
+            .bot_save(
+                None,
+                name,
+                "",
+                "work",
+                BotRights::default(),
+                &tools,
+                &BotModel::default(),
+            )
+            .unwrap()
+    };
+    let (a, b) = (bot("Aa"), bot("Bb"));
+    let id = f.chat(ChatKind::Group, &[&a, &b]);
+    let use_it = Step::Ask("mcp__blender__paint", "{}");
+    f.svc.desks().claim("other", "bot", "blender");
+    f.script.push("Aa", std::slice::from_ref(&use_it));
+    f.script.push("Bb", &[use_it.clone(), use_it]);
+    f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    f.wait("both to wait", || {
+        let events = f.events.1.lock().unwrap();
+        let waits = |bot: &Bot| {
+            events.iter().any(|e| {
+                e.bot_id == bot.id
+                    && e.waiting
+                        == Some(Waiting {
+                            tool: "blender".into(),
+                            bot_id: "bot".into(),
+                        })
+            })
+        };
+        waits(&a) && waits(&b)
+    });
+    f.svc.desks().release("other", "bot");
+    let d = f.settled(&id);
+    assert!(d.messages[1..].iter().all(|m| m.text == "yes"));
+    // Free again after the turns.
+    assert!(f.svc.desks().held.is_empty() && f.svc.desks().waits.is_empty());
+
+    let mut desks = Desks::default();
+    let mut claim = |bot, server| desks.claim("c", bot, server);
+    assert!(matches!(claim("a", "x"), Claim::Got));
+    assert!(matches!(claim("b", "y"), Claim::Got));
+    assert!(matches!(claim("a", "y"), Claim::Wait(_)));
+    assert!(matches!(claim("b", "x"), Claim::Stuck));
+    assert!(matches!(claim("a", "x"), Claim::Got));
+}
+
+#[test]
+fn a_group_works_through_its_tasks() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer, &f.tester]);
+    f.script.push(
+        "Coder",
+        &[Step::Say(
+            "Here is the plan.\n<tasks>\nadd 1 @Reviewer: Build\n\
+             add 2 @Tester after 1: Paint @Coder\n</tasks>",
+        )],
+    );
+    f.script
+        .push("Reviewer", &[Step::Say("Built\n<tasks>\ndone 1\n</tasks>")]);
+    f.script
+        .push("Tester", &[Step::Say("<tasks>\ndone 2\n</tasks>")]);
+    let d = f.send(&id, "build a house");
+    assert_eq!(f.script.speakers(), ["Coder", "Reviewer", "Tester"]);
+    assert_eq!(
+        lines(&d)[1..],
+        [
+            "Coder: Here is the plan.",
+            "Reviewer: Built",
+            "Tester: (Updated the task list.)",
+            "HuddlePane: All tasks are done. Have a look at them in the task list."
+        ]
+    );
+    assert!(d.tasks.iter().all(|t| t.state == TaskState::Done));
+    let turns = f.script.turns();
+    let prompt = |i: usize| &turns[i].1.prompt;
+    assert!(!prompt(0).contains("task list now"));
+    assert!(prompt(1).contains("Your task now: 1."));
+    assert!(prompt(2).contains("1. [done] Reviewer: Build"));
+    assert!(prompt(2).contains("2. [in work] Tester: Paint @Coder (after 1)"));
+
+    // The user looks at it.
+    let d = f
+        .svc
+        .chat_task(&id, TaskChange::Approve { task_id: 1 })
+        .unwrap();
+    assert!(d.tasks[0].approved && !d.tasks[1].approved);
+    let redo = TaskChange::Redo {
+        task_id: 2,
+        text: "more red".into(),
+    };
+    f.svc.chat_task(&id, redo).unwrap();
+    let d = f.settled(&id);
+    assert_eq!(f.script.speakers()[3..], ["Tester"]);
+    assert!(lines(&d).contains(&"User: @Tester Task 2 (Paint Coder): more red".to_string()));
+    assert_eq!(d.tasks[1].state, TaskState::Doing);
+
+    // And adds one, which starts by itself.
+    let add = TaskChange::Add {
+        title: "Check".into(),
+        bot_id: Some(f.reviewer.id.clone()),
+        after: vec![2],
+    };
+    f.svc.chat_task(&id, add).unwrap();
+    assert_eq!(f.settled(&id).summary.state, ChatState::Idle);
+    let set = TaskChange::Set {
+        task_id: 2,
+        state: TaskState::Done,
+    };
+    f.svc.chat_task(&id, set).unwrap();
+    f.settled(&id);
+    assert_eq!(f.script.speakers()[4..], ["Reviewer"]);
+    assert_eq!(f.reloaded().chat_get(&id).unwrap().tasks.len(), 3);
+
+    // Gone with the chat, or with the bot.
+    let two = [f.coder.id.clone(), f.tester.id.clone()];
+    let d = f.svc.chat_update(&id, "x", None, &two).unwrap();
+    assert!(d.tasks[2].bot_id.is_none() && d.tasks[1].bot_id.is_some());
+    assert!(f.svc.chat_clear(&id, None).unwrap().tasks.is_empty());
+    let direct = f.chat(ChatKind::Direct, &[&f.coder]);
+    let no = f.svc.chat_task(&direct, TaskChange::Remove { task_id: 1 });
+    assert!(no.is_err());
+}
+
+#[test]
+fn the_user_can_send_pictures() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    let png = b"\x89PNG\r\n\x1a\nhello";
+    let name = f.svc.chat_image_add(&id, png).unwrap();
+    assert_eq!(f.svc.chat_image(&id, &name).unwrap(), png);
+    assert!(f.svc.chat_image_add(&id, b"hello").is_err());
+    let bad = f.svc.chat_send(&id, "x", &["0123456789abcdef.png".into()]);
+    assert!(bad.is_err());
+    f.svc
+        .chat_send(&id, "", std::slice::from_ref(&name))
+        .unwrap();
+    let d = f.settled(&id);
+    assert_eq!(d.messages[0].images, std::slice::from_ref(&name));
+    let turn = &f.script.turns()[0].1;
+    let file = f.paths.chat_images_dir(&id).join(&name);
+    assert_eq!(turn.pictures, std::slice::from_ref(&file));
+    let shown = format!("[Picture: {}]", file.display());
+    assert!(turn.prompt.contains(&shown), "{}", turn.prompt);
+    // Another bot sees it on its first turn, this one not again.
+    f.send(&id, "@all ok");
+    for (bot, turn) in &f.script.turns()[1..] {
+        assert_eq!(turn.pictures.len(), usize::from(bot == "Reviewer"));
+    }
+}
+
+#[test]
+fn pictures_are_kept_with_the_message() {
+    let f = Fixture::new();
+    let dir = TempDir::new();
+    let png = crate::core::chat_pictures::tests::PNG;
+    std::fs::write(dir.path().join("chair.png"), png).unwrap();
+    f.script.push("Coder", &[Step::Say("Look: `chair.png`")]);
+    let id = f.chat_in(Some(dir.path()), ChatKind::Group, &[&f.coder]);
+    let d = f.send(&id, "draw");
+    let image = &d.messages[1].images[0];
+    std::fs::remove_file(dir.path().join("chair.png")).unwrap();
+    assert_eq!(f.svc.chat_image(&id, image).unwrap(), png);
+    assert!(f.svc.chat_image(&id, "../bots.json").is_err());
+    assert_eq!(f.reloaded().chat_get(&id).unwrap().messages, d.messages);
+    f.svc.chat_delete(&id).unwrap();
+    assert!(f.svc.chat_image(&id, image).is_err());
+    assert!(!f.paths.chat_images_dir(&id).exists());
 }
 
 #[test]
@@ -686,34 +1300,44 @@ fn stopped_bot_speaks_first_on_continue() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
     f.script.push("Coder", &[Step::Hold("late")]);
-    f.svc.chat_send(&id, "@all go").unwrap();
-    f.turn_count(1);
+    f.script.push("Reviewer", &[Step::Say("@Coder too")]);
+    f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    f.wait("a reply", || {
+        f.svc.chat_get(&id).unwrap().messages.len() == 2
+    });
     let d = f.svc.chat_get(&id).unwrap();
     assert_eq!(d.summary.state, ChatState::Working);
-    assert_eq!(d.summary.working_bot_id.as_ref(), Some(&f.coder.id));
-    assert_eq!(
-        d.summary.queued_bot_ids,
-        std::slice::from_ref(&f.reviewer.id)
-    );
+    assert_eq!(d.summary.working_bot_ids, std::slice::from_ref(&f.coder.id));
+    assert_eq!(d.summary.queued_bot_ids, std::slice::from_ref(&f.coder.id));
     assert!(f.svc.profile_busy("work") && f.svc.profile_busy("home"));
     let busy = f
         .svc
         .chat_update(&id, "x", None, std::slice::from_ref(&f.coder.id));
     assert_eq!(busy.unwrap_err().code, ErrorCode::ChatBusy);
-    let busy = f
-        .svc
-        .bot_save(Some(&f.coder.id), "Other", "", "work", false);
+    let busy = f.svc.bot_save(
+        Some(&f.coder.id),
+        "Other",
+        "",
+        "work",
+        BotRights::default(),
+        &[],
+        &BotModel::default(),
+    );
     assert_eq!(busy.unwrap_err().code, ErrorCode::ChatBusy);
 
-    f.svc.chat_stop(&id).unwrap();
+    f.svc.chat_stop(&id, None).unwrap();
     let d = f.settled(&id);
     assert_eq!(d.summary.state, ChatState::Paused);
-    assert_eq!(lines(&d), ["User: @all go"]);
+    assert_eq!(lines(&d), ["User: @all go", "Reviewer: @Coder too"]);
+    assert_eq!(d.summary.queued_bot_ids, std::slice::from_ref(&f.coder.id));
     assert!(!f.svc.profile_busy("work"));
 
     f.svc.chat_continue(&id).unwrap();
     let d = f.settled(&id);
-    assert_eq!(lines(&d), ["User: @all go", "Coder: ok", "Reviewer: ok"]);
+    assert_eq!(
+        lines(&d),
+        ["User: @all go", "Reviewer: @Coder too", "Coder: ok"]
+    );
     assert_eq!(d.summary.state, ChatState::Idle);
 }
 
@@ -722,12 +1346,13 @@ fn a_message_after_stop_drops_the_old_queue() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer, &f.tester]);
     f.script.push("Coder", &[Step::Hold("late")]);
-    f.svc.chat_send(&id, "@all go").unwrap();
-    f.turn_count(1);
-    f.svc.chat_stop(&id).unwrap();
+    f.script.push("Reviewer", &[Step::Hold("late")]);
+    f.svc.chat_send(&id, "@Coder @Reviewer go", &[]).unwrap();
+    f.turn_count(2);
+    f.svc.chat_stop(&id, None).unwrap();
     f.settled(&id);
     let d = f.send(&id, "@Tester only you");
-    assert_eq!(f.script.speakers(), ["Coder", "Tester"]);
+    assert_eq!(f.script.speakers()[2..], ["Tester"]);
     assert_eq!(d.summary.state, ChatState::Idle);
 }
 
@@ -736,15 +1361,17 @@ fn a_message_while_a_bot_writes_is_answered() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
     f.script.push("Coder", &[Step::Hold("first")]);
-    f.svc.chat_send(&id, "one").unwrap();
+    f.svc.chat_send(&id, "one", &[]).unwrap();
     f.turn_count(1);
-    f.svc.chat_send(&id, "two").unwrap();
-    f.svc.chat_send(&id, "@Reviewer three").unwrap();
+    f.svc.chat_send(&id, "two", &[]).unwrap();
+    f.svc.chat_send(&id, "@Reviewer three", &[]).unwrap();
+    // The other bot need not wait.
+    f.turn_count(2);
     f.script.release.store(true, Ordering::SeqCst);
     let d = f.settled(&id);
-    assert_eq!(f.script.speakers(), ["Coder", "Coder", "Reviewer"]);
+    assert_eq!(f.script.speakers(), ["Coder", "Reviewer", "Coder"]);
     assert_eq!(d.messages.len(), 6);
-    let second = &f.script.turns()[1].1.prompt;
+    let second = &f.script.turns()[2].1.prompt;
     assert!(second.contains("two") && second.contains("three") && !second.contains("one\n"));
 }
 
@@ -752,8 +1379,11 @@ fn a_message_while_a_bot_writes_is_answered() {
 fn an_error_pauses_and_continue_retries() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
-    f.script.push("Coder", &[Step::Fail("You hit your limit")]);
-    let d = f.send(&id, "@all go");
+    f.script.push(
+        "Coder",
+        &[Step::Fail("You hit your limit"), Step::Say("@Reviewer ok")],
+    );
+    let d = f.send(&id, "go");
     assert_eq!(d.summary.state, ChatState::Paused);
     let last = d.messages.last().unwrap();
     assert_eq!(last.kind, MessageKind::Error);
@@ -803,11 +1433,12 @@ fn reload_keeps_the_chat_paused() {
     let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
     f.script
         .push("Coder", &[Step::Say("hi"), Step::Hold("late")]);
+    f.script.push("Reviewer", &[Step::Hold("late")]);
     f.send(&id, "one");
-    f.svc.chat_send(&id, "@all two").unwrap();
-    f.turn_count(2);
+    f.svc.chat_send(&id, "@all two", &[]).unwrap();
+    f.turn_count(3);
 
-    // Loaded while the bot is writing, as after a crash.
+    // Loaded while the bots are writing, as after a crash.
     let again = f.reloaded();
     let d = again.chat_get(&id).unwrap();
     assert_eq!(d.summary.state, ChatState::Paused);
@@ -829,7 +1460,7 @@ fn deleting_a_running_chat_stops_it() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Group, &[&f.coder]);
     f.script.push("Coder", &[Step::Hold("late")]);
-    f.svc.chat_send(&id, "go").unwrap();
+    f.svc.chat_send(&id, "go", &[]).unwrap();
     f.turn_count(1);
     f.svc.chat_delete(&id).unwrap();
     assert_eq!(
@@ -838,8 +1469,114 @@ fn deleting_a_running_chat_stops_it() {
     );
     f.wait("worker to end", || Arc::strong_count(&f.svc.inner) == 1);
     assert!(!f.paths.chat_file(&id).exists());
+    // The chat, and the folder its bots worked in.
     let trash = std::fs::read_dir(f.paths.trash_dir()).unwrap().flatten();
-    assert_eq!(trash.count(), 1);
+    assert_eq!(trash.count(), 2);
+    assert!(!f.paths.chat_room_dir(&id).exists());
+}
+
+#[test]
+fn a_bot_keeps_its_talk_when_only_its_model_changes() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder]);
+    f.send(&id, "one");
+    let c = &f.coder;
+    let save = |profile: &str, model: Option<&str>, effort: Option<&str>| {
+        f.svc.bot_save(
+            Some(&c.id),
+            &c.name,
+            &c.role,
+            profile,
+            BotRights::default(),
+            &[],
+            &BotModel::new(model, effort).unwrap(),
+        )
+    };
+    let bot = save("work", Some("opus"), Some("high")).unwrap();
+    assert_eq!(bot.model.as_deref(), Some("opus"));
+    let json = serde_json::to_value(&bot).unwrap();
+    assert_eq!(json["effort"], "high");
+    f.send(&id, "two");
+    let (_, turn) = f.script.turns().pop().unwrap();
+    assert!(turn.resume, "another model goes on with the same talk");
+    assert_eq!(turn.model.as_deref(), Some("opus"));
+    assert_eq!(turn.effort.as_deref(), Some("high"));
+    assert_eq!(f.reloaded().bots_list(), f.svc.bots_list());
+
+    // Back to the defaults, which leave both out.
+    let bot = save("work", None, None).unwrap();
+    let json = serde_json::to_value(&bot).unwrap();
+    assert!(json.get("model").is_none() && json.get("effort").is_none());
+
+    // A level only Codex has is dropped for Claude.
+    let bot = save("work", None, Some("ultra")).unwrap();
+    assert_eq!(bot.effort, None);
+    let bot = save("cx", Some("gpt-6.2-sol"), Some("ultra")).unwrap();
+    assert_eq!(bot.effort.as_deref(), Some("ultra"));
+}
+
+#[test]
+fn a_chat_can_delete_its_old_pictures_and_files() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder]);
+    let images = f.paths.chat_images_dir(&id);
+    let bot_dir = f.paths.chat_room_dir(&id).join(&f.coder.id);
+    std::fs::create_dir_all(&images).unwrap();
+    std::fs::create_dir_all(&bot_dir).unwrap();
+    let old_time = std::time::SystemTime::now() - Duration::from_secs(10 * 24 * 3600);
+    let file = |path: PathBuf, old: bool| {
+        std::fs::write(&path, b"x").unwrap();
+        if old {
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(old_time).unwrap();
+        }
+        path
+    };
+    let old_pic = file(images.join("old.png"), true);
+    let new_pic = file(images.join("new.png"), false);
+    let old_render = file(bot_dir.join("render.png"), true);
+
+    assert_eq!(f.svc.chat_get(&id).unwrap().summary.clean_days, None);
+    f.svc.sweep();
+    assert!(old_pic.exists(), "nothing goes without the setting");
+
+    let err = f.svc.chat_set_cleanup(&id, Some(0)).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidName);
+    let d = f.svc.chat_set_cleanup(&id, Some(30)).unwrap();
+    assert_eq!(d.summary.clean_days, Some(30));
+    assert!(old_pic.exists(), "10 days is not 30");
+    f.svc.chat_set_cleanup(&id, Some(7)).unwrap();
+    assert!(!old_pic.exists() && !old_render.exists());
+    assert!(new_pic.exists());
+    assert!(!bot_dir.exists(), "the empty folder of the bot goes too");
+    assert!(f.paths.chat_room_dir(&id).exists());
+    assert_eq!(
+        f.reloaded().chat_get(&id).unwrap().summary.clean_days,
+        Some(7)
+    );
+    let d = f.svc.chat_set_cleanup(&id, None).unwrap();
+    assert_eq!(d.summary.clean_days, None);
+}
+
+#[test]
+fn the_trash_keeps_chats_for_a_month() {
+    let f = Fixture::new();
+    let trash = f.paths.trash_dir();
+    std::fs::create_dir_all(trash.join("chat-a-b-20200101T000000Z-images")).unwrap();
+    std::fs::write(trash.join("chat-a-b-20200101T000000Z.json"), b"{}").unwrap();
+    let today = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let fresh = trash.join(format!("chat-a-b-{today}.json"));
+    std::fs::write(&fresh, b"{}").unwrap();
+    let account = trash.join("profile-work-20200101T000000Z");
+    std::fs::create_dir_all(&account).unwrap();
+    f.svc.sweep();
+    let left: Vec<PathBuf> = std::fs::read_dir(&trash)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(fresh.exists() && account.exists(), "accounts are not chats");
 }
 
 #[test]
@@ -855,11 +1592,12 @@ fn json_shape_matches_the_contract() {
         "cwd",
         "botIds",
         "state",
-        "workingBotId",
+        "workingBotIds",
         "queuedBotIds",
         "lastMessage",
         "replyCount",
         "createdAt",
+        "cleanDays",
         "messages",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");

@@ -16,6 +16,7 @@ import {
   type Session,
   type SessionStatus,
   type Settings,
+  type ToolInfo,
 } from '../types';
 import { MockChats, type MockChatsData } from './chats';
 import { FakePty } from './fakePty';
@@ -59,6 +60,7 @@ export const MOCK_DEFAULT_SETTINGS: Settings = {
   scrollback: 10000,
   notifyInput: true,
   notifyFinished: false,
+  shareTools: true,
 };
 
 const ENV: EnvInfo = {
@@ -69,6 +71,25 @@ const ENV: EnvInfo = {
   defaultShell: 'pwsh.exe',
   homeDir: HOME,
 };
+
+const TOOLS: ToolInfo[] = [
+  { id: 'mcp:blender', kind: 'mcp', name: 'blender', detail: 'blender-mcp.exe', folder: null },
+  {
+    id: 'mcp:figma',
+    kind: 'mcp',
+    name: 'figma',
+    detail: 'mcp.figma.com',
+    folder: 'C:\\dev\\shop-api',
+  },
+  {
+    id: 'skill:blender-3d',
+    kind: 'skill',
+    name: 'blender-3d',
+    detail:
+      'Build, fix and export 3D models in Blender. Use it whenever somebody asks for a model, a scene or a render.',
+    folder: null,
+  },
+];
 
 const PICK_FOLDERS = [
   'C:\\dev\\shop-api',
@@ -185,6 +206,41 @@ function seed(): Persisted {
       ),
     ],
     layout: null,
+    chats: {
+      bots: [
+        {
+          id: uuid(),
+          name: 'Modeler',
+          role: 'Build 3D models in Blender.',
+          profile: 'work',
+          canEdit: false,
+          canRun: true,
+          canSearch: false,
+          tools: ['mcp:blender', 'skill:blender-3d'],
+        },
+        {
+          id: uuid(),
+          name: 'Painter',
+          role: 'Pick the colors and materials.',
+          profile: 'personal',
+          canEdit: false,
+          canRun: false,
+          canSearch: true,
+          tools: ['mcp:blender'],
+        },
+        {
+          id: uuid(),
+          name: 'Checker',
+          role: 'Look at the result and say what is wrong with it.',
+          profile: 'codex-lab',
+          canEdit: false,
+          canRun: false,
+          canSearch: false,
+          tools: [],
+        },
+      ],
+      chats: [],
+    },
     settings: { ...MOCK_DEFAULT_SETTINGS },
   };
 }
@@ -697,6 +753,9 @@ export class MockBackend {
         this.state.settings = { ...(args.settings as Settings) };
         this.save();
         return null;
+
+      case 'tools_list':
+        return structuredClone(TOOLS);
 
       case 'env_check':
         return structuredClone(ENV);

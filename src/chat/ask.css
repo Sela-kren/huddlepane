@@ -1,0 +1,108 @@
+/* Allow or Deny: what a bot asks the user before it does it. */
+
+.ask-card {
+  padding: 10px 12px 12px;
+  border: 1px solid var(--waiting);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--waiting) 8%, var(--bg));
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  animation: chat-in 180ms ease-out;
+}
+.chat-column > .ask-card {
+  margin: 10px 0 0 38px;
+}
+.team-card > .ask-card {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.ask-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ask-title .codicon {
+  margin-top: 2px;
+  color: var(--waiting);
+}
+.ask-text {
+  max-height: 168px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--widget-bg);
+  color: var(--fg-strong);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  /* Every space takes room, and letters stay in the order in which they run. */
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: bidi-override;
+  user-select: text;
+  cursor: auto;
+}
+.ask-more {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--waiting);
+}
+.ask-odd {
+  margin: 0 1px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--waiting);
+  color: var(--waiting-fg, #1f1f1f);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ask-note {
+  margin: 6px 0 0;
+  color: var(--dim);
+  white-space: pre-wrap;
+  user-select: text;
+}
+.ask-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ask-buttons .link {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.ask-buttons .link:hover:not(:disabled) {
+  color: var(--fg);
+}
+.ask-buttons .link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* "Needs you", in the sidebar and the status bar. */
+.chat-needs {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--waiting);
+  color: var(--waiting-fg, #1f1f1f);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+@container chat (max-width: 520px) {
+  .chat-column > .ask-card {
+    margin-left: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-card {
+    animation: none;
+  }
+}

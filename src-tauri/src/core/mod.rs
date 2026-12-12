@@ -8,7 +8,13 @@
 
 pub mod backend;
 pub mod chat;
+pub mod chat_bots;
 pub mod chat_claude;
+pub mod chat_codex;
+pub mod chat_models;
+mod chat_pictures;
+mod chat_process;
+pub mod chat_tasks;
 pub mod config;
 pub mod error;
 pub mod fsutil;
@@ -26,6 +32,7 @@ pub mod status;
 #[doc(hidden)]
 pub mod testutil;
 pub mod tmux;
+pub mod tools;
 pub mod worktree;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -42,7 +49,7 @@ use backend::{
     TmuxBackend, select_backend,
 };
 use chat::{BotRunner, ChatService};
-use chat_claude::ClaudeBotRunner;
+use chat_bots::AgentBots;
 use config::{AppPaths, HOME_ENV, Settings};
 use error::{AppError, AppResult, ErrorCode};
 use launch::Launch;
@@ -56,6 +63,7 @@ use session::{
 };
 use status::{StatusInputs, StatusWatcher, effective_status};
 use tmux::{CliTmux, Tmux};
+use tools::{ToolInfo, Toolbox};
 use worktree::GitInfo;
 
 /// Result of `env_check`.
@@ -155,7 +163,7 @@ impl CoreConfig {
         } else {
             (None, None)
         };
-        let bots: Arc<dyn BotRunner> = Arc::new(ClaudeBotRunner::new(Arc::clone(&runner)));
+        let bots: Arc<dyn BotRunner> = Arc::new(AgentBots::new(Arc::clone(&runner)));
         Self {
             paths,
             runner,
@@ -172,6 +180,7 @@ impl CoreConfig {
 
 struct Inner {
     paths: AppPaths,
+    home: PathBuf,
     runner: Arc<dyn CommandRunner>,
     events: Arc<dyn EventSink>,
     native: Arc<dyn SessionBackend>,
@@ -236,10 +245,12 @@ impl Core {
             Arc::clone(&profiles),
             Arc::clone(&events),
             cfg.bots,
+            cfg.home.clone(),
         );
         let remote = Remote::load(&cfg.paths, Arc::clone(&cfg.runner), Arc::clone(&cfg.pty));
         Ok(Self {
             inner: Arc::new(Inner {
+                home: cfg.home,
                 remote: Arc::new(remote),
                 runner: cfg.runner,
                 events,
@@ -269,6 +280,15 @@ impl Core {
     /// Bots and chats.
     pub fn chats(&self) -> &ChatService {
         &self.inner.chats
+    }
+
+    /// The models a bot with `profile` can run on.
+    pub fn bot_models(&self, profile: &str) -> AppResult<Vec<chat_models::ModelChoice>> {
+        let account = self.inner.profiles.get(profile)?;
+        Ok(chat_models::models(
+            self.inner.runner.as_ref(),
+            &account.agent,
+        ))
     }
 
     /// Start the status file watcher and the 1 s status ticker, and run the
@@ -305,6 +325,10 @@ impl Core {
                         return;
                     }
                     let core = Core { inner };
+                    if tick % 3600 == 20 {
+                        // Old pictures and bot files of chats set to clean up.
+                        core.chats().sweep();
+                    }
                     core.tick(tick);
                     core.remote_tick(host::now_ms());
                     tick += 1;
@@ -698,6 +722,7 @@ impl Core {
         &self,
         profile: Option<&Profile>,
         command: Option<&str>,
+        cwd: &Path,
     ) -> AppResult<Launch> {
         let runner = self.inner.runner.as_ref();
         match (command, profile) {
@@ -705,7 +730,14 @@ impl Core {
                 let hint = p.map_or("Check the command.", |p| launch::install_hint(&p.agent));
                 launch::resolve_command_line(runner, cmd, hint)
             }
-            (None, Some(p)) => launch::resolve_agent(runner, &p.agent, self.linked_args(p)),
+            (None, Some(p)) => {
+                let mut args = self.linked_args(p);
+                if lock(&self.inner.settings).share_tools {
+                    let dir = self.inner.paths.tools_dir();
+                    args.extend(Toolbox::find(&self.inner.home).session_args(p, cwd, &dir));
+                }
+                launch::resolve_agent(runner, &p.agent, args)
+            }
             (None, None) => Ok(launch::default_shell(runner)),
         }
     }
@@ -870,7 +902,7 @@ impl Core {
                 session::generate_name(&base, taken)
             }
         };
-        let launch = self.resolve_launch(profile.as_ref(), command.as_deref())?;
+        let launch = self.resolve_launch(profile.as_ref(), command.as_deref(), &cwd)?;
         let backend = self.backend_for(kind)?;
         let live: HashSet<String> = backend
             .list()
@@ -943,7 +975,8 @@ impl Core {
             None => None,
         };
         Self::check_cwd(Path::new(&s.cwd))?;
-        let launch = self.resolve_launch(profile.as_ref(), s.command.as_deref())?;
+        let launch =
+            self.resolve_launch(profile.as_ref(), s.command.as_deref(), Path::new(&s.cwd))?;
         let backend = self.backend_for(s.backend)?;
         if let Err(err) = backend.kill(&s.backend_name) {
             tracing::warn!("stopping {} before restart failed: {err}", s.backend_name);
@@ -1151,8 +1184,16 @@ impl Core {
     /// existing sessions stay on the backend that owns them.
     pub fn settings_set(&self, settings: Settings) -> AppResult<()> {
         settings.save(&self.inner.paths.config_file())?;
+        if !settings.share_tools {
+            let _ = std::fs::remove_dir_all(self.inner.paths.tools_dir());
+        }
         *lock(&self.inner.settings) = settings;
         Ok(())
+    }
+
+    /// The MCP servers and skills set up on this computer.
+    pub fn tools_list(&self) -> Vec<ToolInfo> {
+        Toolbox::find(&self.inner.home).list()
     }
 
     // ---- environment ----------------------------------------------------

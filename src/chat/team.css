@@ -1,0 +1,382 @@
+/* The team panel: who in a chat is working on what. */
+
+.chat-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.chat-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.team-dock {
+  position: relative;
+  flex: none;
+  border-left: 1px solid var(--border);
+}
+.team-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: rgba(0, 0, 0, 0.3);
+  animation: chat-fade 160ms ease-out;
+}
+.team-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: 360px;
+  max-width: calc(100% - 28px);
+  border-left: 1px solid var(--border);
+  box-shadow: 0 0 16px var(--widget-shadow);
+  animation: team-in 180ms ease-out;
+}
+@keyframes team-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}
+
+.icon-btn.team-button {
+  width: auto;
+  min-width: 22px;
+  gap: 5px;
+  padding: 0 3px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.icon-btn.team-button .status-dot {
+  margin-left: 3px;
+}
+
+.team {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bar);
+}
+.team:focus-visible {
+  outline: none;
+}
+.team-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 38px;
+  padding: 0 10px 0 14px;
+}
+.team-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.team-line {
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.team-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px 14px;
+}
+.team-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-card {
+  padding: 10px 10px 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  transition:
+    border-color 200ms,
+    background-color 200ms;
+}
+.team-card.working {
+  border-color: color-mix(in srgb, var(--working) 60%, var(--border));
+  background: color-mix(in srgb, var(--working) 6%, var(--bg));
+}
+.team-card.asking {
+  border-color: var(--waiting);
+}
+.team-card.error {
+  border-color: var(--error-border);
+}
+.team-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+}
+.team-top .acct-badge.lg {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 13px;
+}
+.team-who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.team-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--fg);
+  border-radius: 3px;
+}
+.team-name:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.team-name:disabled {
+  cursor: default;
+}
+.team-account {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dim);
+}
+.team-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.team-status .codicon[class*='codicon-'] {
+  font-size: 14px;
+  color: var(--dim);
+}
+.team-status .word {
+  font-weight: 600;
+}
+.team-status .dim {
+  color: var(--dim);
+}
+.team-status .again {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--dim);
+}
+.team-card.working .team-status .codicon[class*='codicon-'],
+.team-card.done .team-status .codicon[class*='codicon-'] {
+  color: var(--working);
+}
+.team-card.asking .team-status .codicon[class*='codicon-'],
+.team-card.held .team-status .codicon[class*='codicon-'],
+.team-card.waiting .team-status .codicon[class*='codicon-'],
+.team-card.paused .team-status .codicon[class*='codicon-'] {
+  color: var(--waiting);
+}
+.team-card.error .team-status .codicon[class*='codicon-'] {
+  color: var(--error);
+}
+.team-error {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.team-steps {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.team-steps > .link {
+  margin-bottom: 4px;
+}
+.team-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-left: -2px;
+  padding: 1px 4px 1px 0;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.team-toggle:hover {
+  color: var(--fg);
+}
+.team-toggle span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dim);
+}
+.team-list.old {
+  max-height: 168px;
+  margin-top: 4px;
+}
+.team-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 21px;
+  animation: chat-in 180ms ease-out;
+}
+.team-list li > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-list li.failed {
+  color: var(--waiting);
+}
+.team-list li.now {
+  font-weight: 600;
+}
+.team-list li.held {
+  height: auto;
+  align-items: flex-start;
+  color: var(--waiting);
+}
+.team-list li.held > span:last-child {
+  white-space: normal;
+}
+.team-list li.held .codicon {
+  margin-top: 1px;
+}
+.team-list .codicon[class*='codicon-'] {
+  flex: none;
+  font-size: 14px;
+}
+.team-picture {
+  margin-top: 8px;
+}
+.team-picture .chat-picture {
+  aspect-ratio: 16 / 9;
+}
+.team-pictures {
+  margin-top: 18px;
+}
+.team-pictures h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.team-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.team-strip .chat-picture {
+  aspect-ratio: 1;
+  border-radius: 8px;
+}
+
+/* ---- Signs of life ---------------------------------------------------------- */
+/* A moving ring around the badge of a bot that works. */
+.chat-ring {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.chat-ring::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(transparent 25%, var(--working));
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 2.5px),
+    #000 calc(100% - 2px)
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: chat-spin 1.2s linear infinite;
+  pointer-events: none;
+}
+@keyframes chat-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.chat-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+.chat-meta .chat-elapsed,
+.chat-took {
+  font-size: 11px;
+  color: var(--dim);
+}
+.chat-took {
+  margin-left: 4px;
+}
+.chat-msg.live {
+  animation: chat-in 180ms ease-out;
+}
+.chat-log [data-bot] {
+  border-radius: 8px;
+  transition:
+    box-shadow 300ms,
+    background-color 300ms;
+}
+/* Shadow instead of padding, so that nothing moves. */
+.chat-log [data-bot].flash {
+  background-color: color-mix(in srgb, var(--focus) 14%, transparent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--focus) 14%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-scrim,
+  .team-drawer,
+  .team-list li,
+  .chat-msg.live,
+  .chat-ring::after,
+  .team-status .codicon-modifier-spin,
+  .team-status .codicon-modifier-spin::before {
+    animation: none;
+  }
+  .team-card,
+  .chat-log [data-bot] {
+    transition: none;
+  }
+  .chat-ring::after {
+    background: var(--working);
+  }
+}
+@media (forced-colors: active) {
+  .chat-ring::after {
+    background: CanvasText;
+  }
+}

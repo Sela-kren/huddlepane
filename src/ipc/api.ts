@@ -21,6 +21,7 @@ import {
   type ChatDetail,
   type ChatLiveEvent,
   type ChatSummary,
+  type ChatTaskChange,
   type CreateChatArgs,
   type CreateRemoteSessionArgs,
   type CreateSessionArgs,
@@ -29,6 +30,7 @@ import {
   type GitInfo,
   type Machine,
   type MachineCheck,
+  type ModelChoice,
   type NotificationClickEvent,
   type Profile,
   type PtyExitEvent,
@@ -37,6 +39,7 @@ import {
   type Session,
   type SessionStatusEvent,
   type Settings,
+  type ToolInfo,
 } from './types';
 
 export type { UnlistenFn };
@@ -253,7 +256,19 @@ export const botSave = (args: SaveBotArgs) =>
     role: args.role,
     profile: args.profile,
     canEdit: args.canEdit,
+    canRun: args.canRun,
+    canSearch: args.canSearch,
+    tools: args.tools,
+    model: args.model || null,
+    effort: args.effort || null,
   });
+
+/** The models a bot with this account can pick. Empty when they are unknown. */
+export const botModels = (profile: string) => call<ModelChoice[]>('bot_models', { profile });
+
+/** Delete the chat's pictures and bot files after `days`; null keeps them. */
+export const chatSetCleanup = (id: string, days: number | null) =>
+  call<ChatDetail>('chat_set_cleanup', { id, days });
 
 export const botDelete = (id: string) => callVoid('bot_delete', { id });
 
@@ -275,14 +290,61 @@ export const chatUpdate = (id: string, name: string, cwd: string | null, botIds:
 
 export const chatDelete = (id: string) => callVoid('chat_delete', { id });
 
-/** Post a message; the bots answer in the background. */
-export const chatSend = (id: string, text: string) => call<ChatDetail>('chat_send', { id, text });
+/**
+ * Post a message; the bots answer in the background. `images`: names from
+ * `chatImageAdd`. The text may be empty when there are some.
+ */
+export const chatSend = (id: string, text: string, images: string[] = []) =>
+  call<ChatDetail>('chat_send', { id, text, images });
 
-/** Stop the bot that is writing and pause the chat. */
-export const chatStop = (id: string) => callVoid('chat_stop', { id });
+/** Keep a picture (base64) for the next message. Resolves with its name. */
+export const chatImageAdd = (id: string, data: string) =>
+  call<string>('chat_image_add', { id, data });
+
+/** `always`: do not ask this bot again for the same thing in this chat. */
+export const chatAnswer = (id: string, askId: string, allow: boolean, always: boolean) =>
+  callVoid('chat_answer', { id, askId, allow, always });
+
+export const chatTask = (id: string, change: ChatTaskChange) =>
+  call<ChatDetail>('chat_task', { id, change });
+
+/**
+ * Stop the bots that are writing and pause the chat. With `botId`, stop that
+ * bot only and take it out of the queue; the others go on.
+ */
+export const chatStop = (id: string, botId?: string) =>
+  callVoid('chat_stop', { id, botId: botId ?? null });
+
+/** Empty the chat. With `botId`, only that bot forgets and the messages stay. */
+export const chatClear = (id: string, botId?: string) =>
+  call<ChatDetail>('chat_clear', { id, botId: botId ?? null });
+
+/** Let the bots (or one) go on from a short summary, which saves the account's limit. */
+export const chatCompact = (id: string, botId?: string) =>
+  call<ChatDetail>('chat_compact', { id, botId: botId ?? null });
+
+const IMAGE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+};
+
+/** A picture of a chat. */
+export const chatImage = async (id: string, name: string): Promise<Blob> => {
+  const bytes = await call<ArrayBuffer>('chat_image', { id, name });
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  return new Blob([new Uint8Array(bytes)], { type: IMAGE_TYPES[ext] ?? '' });
+};
 
 /** Let a paused chat go on, or retry after an error. */
 export const chatContinue = (id: string) => callVoid('chat_continue', { id });
+
+// ---- MCP servers and skills -------------------------------------------------
+
+/** The MCP servers and skills of the user's own Claude login. */
+export const toolsList = () => call<ToolInfo[]>('tools_list');
 
 // ---- layout & settings -----------------------------------------------------
 

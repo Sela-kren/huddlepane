@@ -13,7 +13,14 @@ import { registry, type Action } from '../palette/registry';
 import { useSessionFilter } from '../components/views/sessionFilter';
 import { useSettingsStore } from '../stores/settings';
 import { THEMES } from '../themes/themes';
-import { newBotDialog, newChatDialog, openChatTab } from './chatCommands';
+import {
+  activeChatId,
+  compactChat,
+  confirmClearChat,
+  newBotDialog,
+  newChatDialog,
+  openChatTab,
+} from './chatCommands';
 import { importAccounts } from './importAccounts';
 import {
   activeSession,
@@ -35,6 +42,7 @@ import {
 } from './commands';
 
 const hasActive = () => activeSession() !== undefined;
+const hasChat = () => activeChatId() !== null;
 const hasTabs = () => (focusedGroup()?.tabs.length ?? 0) > 0;
 const isMulti = () => {
   const root = useLayoutStore.getState().root;
@@ -153,6 +161,28 @@ export function registerActions(): () => void {
       category: 'Chat',
       icon: 'hubot',
       run: () => newBotDialog(),
+    },
+    {
+      id: 'chat.compactActive',
+      title: 'Shorten Memory of Active Chat',
+      category: 'Chat',
+      icon: 'fold',
+      when: hasChat,
+      run: async () => {
+        const id = activeChatId();
+        if (id) await compactChat(id);
+      },
+    },
+    {
+      id: 'chat.clearActive',
+      title: 'Clear Active Chat...',
+      category: 'Chat',
+      icon: 'clear-all',
+      when: hasChat,
+      run: () => {
+        const id = activeChatId();
+        if (id) confirmClearChat(id);
+      },
     },
     // Accounts
     {

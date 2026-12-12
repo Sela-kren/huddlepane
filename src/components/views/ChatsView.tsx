@@ -20,9 +20,9 @@ import {
   openChatTab,
 } from '../../app/chatCommands';
 import { reportError } from '../../app/commands';
-import { editorsIn } from '../../chat/access';
+import { abilities, editorsIn, runnersIn, toolNames, usesServers } from '../../chat/access';
 import { snippet } from '../../chat/format';
-import { BotBadge, ChatStateDot, EditMark } from '../../chat/parts';
+import { BotBadge, ChatStateDot, EditMark, RunMark, SearchMark, ToolsMark } from '../../chat/parts';
 import type { Bot, ChatSummary } from '../../ipc/types';
 import { beginSessionDrag } from '../../panes/dnd';
 import { activeSessionOf, chatIdOfTab, chatTabId, findGroup } from '../../panes/tree';
@@ -31,9 +31,10 @@ import { useLayoutStore } from '../../stores/layout';
 import { useProfilesStore } from '../../stores/profiles';
 import { useUiStore, type MenuEntry } from '../../stores/ui';
 import { badgeText, useUnread } from '../../stores/unread';
-import { CHAT_STATE_LABELS } from '../labels';
+import { chatStateLabel } from '../labels';
 import { Codicon } from '../primitives';
 import { IconButton, ViewTitle } from './common';
+import { brainAbout, brainLabel } from '../../chat/brain';
 
 const COLLAPSED_KEY = 'agentdeck.chats.collapsed';
 
@@ -245,7 +246,7 @@ export function ChatsView() {
 /** What to do next, until there is a first chat. */
 function FirstSteps({ hasAccount, hasBot }: { hasAccount: boolean; hasBot: boolean }) {
   let text =
-    'Let your AI agents talk to each other. A bot is one of your Claude accounts with a name and a job, like Coder or Reviewer.';
+    'Let your AI agents talk to each other. A bot is one of your accounts with a name and a job, like Coder or Reviewer.';
   let button = 'Create a Bot';
   let run = () => newBotDialog();
   if (hasBot) {
@@ -254,7 +255,7 @@ function FirstSteps({ hasAccount, hasBot }: { hasAccount: boolean; hasBot: boole
     run = () => newChatDialog();
   } else if (!hasAccount) {
     text =
-      'Let your AI agents talk to each other. Bots answer with a Claude Code account, so add one first.';
+      'Let your AI agents talk to each other. Bots answer with a Claude Code or Codex account, so add one first.';
     button = 'Add Account';
     run = () => useUiStore.getState().openDialog({ kind: 'addAccount' });
   }
@@ -364,25 +365,30 @@ function ChatRow({
   ...common
 }: { chat: ChatSummary; selected: boolean } & RowProps) {
   const last = chat.lastMessage;
-  const text = last ? snippet(`${last.kind === 'user' ? 'You' : last.name}: ${last.text}`) : '';
-  const state = chat.state === 'idle' ? '' : `, ${CHAT_STATE_LABELS[chat.state]}`;
+  const said = last && (last.text || (last.images?.length ? 'Picture' : ''));
+  const text = last ? snippet(`${last.kind === 'user' ? 'You' : last.name}: ${said}`) : '';
+  const asking = chat.asks.length > 0;
+  const state = chat.state === 'idle' && !asking ? '' : `, ${chatStateLabel(chat)}`;
   const unread = useUnread(chat);
   const allBots = useChatsStore((s) => s.bots);
-  const editors = editorsIn(
-    chat.cwd,
-    allBots.filter((b) => chat.botIds.includes(b.id)),
-  );
+  const bots = allBots.filter((b) => chat.botIds.includes(b.id));
+  const editors = editorsIn(chat.cwd, bots);
   const edits = editors.length
     ? `${editors.map((b) => b.name).join(', ')} can change files here`
     : '';
+  const runs = runnersIn(chat.cwd, bots)
+    .map((b) => `${b.name} can run commands here, asks you first`)
+    .join('\n');
+  const users = bots.filter((b) => b.tools.length > 0);
+  const tools = users.map((b) => `${b.name} can use ${toolNames(b)}`).join('\n');
   return (
     <ItemRow
       {...common}
       icon={<Codicon name={chat.kind === 'group' ? 'organization' : 'comment'} />}
       label={chat.name}
       description={text}
-      title={[chat.name, text, edits].filter(Boolean).join('\n')}
-      aria-label={[chat.name + state, unread > 0 && `${unread} unread`, edits]
+      title={[chat.name, text, edits, runs, tools].filter(Boolean).join('\n')}
+      aria-label={[chat.name + state, unread > 0 && `${unread} unread`, edits, runs, tools]
         .filter(Boolean)
         .join(', ')}
       selected={selected}
@@ -390,7 +396,13 @@ function ChatRow({
       trailing={
         <>
           {edits && <EditMark title={edits} />}
-          <ChatStateDot state={chat.state} />
+          {runs && <RunMark title={runs} />}
+          {tools && <ToolsMark title={tools} servers={users.some(usesServers)} />}
+          {asking ? (
+            <span className="chat-needs">Needs you</span>
+          ) : (
+            <ChatStateDot state={chat.state} asks={chat.asks} />
+          )}
           {unread > 0 && <span className="count-badge chat-count">{badgeText(unread)}</span>}
         </>
       }
@@ -406,17 +418,26 @@ function ChatRow({
 }
 
 function BotRow({ bot, ...common }: { bot: Bot } & RowProps) {
-  const edits = bot.canEdit ? '\nCan change files' : '';
-  const about = `${bot.name}\nAccount ${bot.profile}${edits}`;
+  const names = toolNames(bot);
+  const can = abilities(bot);
+  const brain = brainLabel(bot);
+  const about = [bot.name, `Account ${bot.profile}`, brainAbout(bot), ...can].join('\n');
   return (
     <ItemRow
       {...common}
       icon={<BotBadge botId={bot.id} name={bot.name} />}
       label={bot.name}
-      description={bot.profile}
+      description={brain ? `${bot.profile} · ${brain}` : bot.profile}
       title={bot.role ? `${about}\n${bot.role}` : about}
-      aria-label={`${bot.name}, account ${bot.profile}${bot.canEdit ? ', can change files' : ''}`}
-      trailing={bot.canEdit && <EditMark />}
+      aria-label={[`${bot.name}, account ${bot.profile}`, brainAbout(bot), ...can].join(', ')}
+      trailing={
+        <>
+          {bot.canEdit && <EditMark />}
+          {bot.canRun && <RunMark />}
+          {bot.canSearch && <SearchMark />}
+          {names && <ToolsMark title={`Can use ${names}`} servers={usesServers(bot)} />}
+        </>
+      }
       onEdit={() => editBotDialog(bot)}
       onDelete={() => confirmDeleteBot(bot.id)}
     />

@@ -4,7 +4,7 @@ import { closeSessionTab, splitActive } from '../app/commands';
 import { tabMenuItems } from '../app/menus';
 import { ChatView } from '../chat/ChatView';
 import { ChatIcon } from '../chat/parts';
-import { CHAT_STATE_LABELS, STATUS_LABELS } from '../components/labels';
+import { chatStateLabel, STATUS_LABELS } from '../components/labels';
 import { AccountBadge, Codicon, StatusDot } from '../components/primitives';
 import type { Session } from '../ipc/types';
 import { shortcutFor } from '../palette/keys';
@@ -149,7 +149,7 @@ function TabItem(props: TabItemProps) {
 function ChatTab({ chatId, ...props }: TabItemProps & { chatId: string }) {
   const chat = useChatsStore((s) => s.chats.find((c) => c.id === chatId));
   const name = chat?.name ?? 'Unknown chat';
-  const state = CHAT_STATE_LABELS[chat?.state ?? 'idle'];
+  const state = chatStateLabel(chat);
   return (
     <TabShell
       {...props}
@@ -157,7 +157,7 @@ function ChatTab({ chatId, ...props }: TabItemProps & { chatId: string }) {
       ariaLabel={`${name}, chat, ${state}`}
       title={`${name}\nChat, ${state}`}
       closeTitle={`Close (${shortcutFor('tab.close') ?? ''})`}
-      icon={<ChatIcon kind={chat?.kind ?? 'direct'} state={chat?.state ?? 'idle'} />}
+      icon={<ChatIcon kind={chat?.kind ?? 'direct'} state={chat?.state} asks={chat?.asks} />}
     />
   );
 }

@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollback: 10000,
   notifyInput: true,
   notifyFinished: false,
+  shareTools: true,
 };
 
 /** localStorage key read by `public/theme-boot.js` before first paint. */
@@ -48,6 +49,7 @@ export function sanitizeSettings(s: Settings): Settings {
     scrollback: clamp(s.scrollback, 0, 1_000_000, DEFAULT_SETTINGS.scrollback),
     notifyInput: s.notifyInput !== false,
     notifyFinished: s.notifyFinished === true,
+    shareTools: s.shareTools !== false,
   };
 }
 

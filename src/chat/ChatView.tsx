@@ -1,10 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 
 import {
   chatFolderMenuItems,
   continueChat,
   editChatDialog,
   pickChatFolder,
+  runSlash,
   sendChat,
   stopChat,
 } from '../app/chatCommands';
@@ -12,13 +23,23 @@ import { newShell } from '../app/commands';
 import { Codicon } from '../components/primitives';
 import { IconButton } from '../components/views/common';
 import { toAppError } from '../ipc/api';
-import type { Bot, ChatDetail } from '../ipc/types';
+import type { Bot, ChatAsk, ChatDetail } from '../ipc/types';
+import { Sash } from '../panes/Sash';
 import { useChatsStore } from '../stores/chats';
+import { writersOf } from '../stores/live';
 import { useUiStore } from '../stores/ui';
-import { editorsIn, folderAccess } from './access';
+import { editorsIn, folderAccess, runnersIn, toolNames, usesServers } from './access';
+import { AskCard } from './AskCard';
+import { addPictures } from './attach';
 import { Composer, type ComposerHandle } from './Composer';
+import { useFileDrop } from './drop';
 import { LiveMessage, Message } from './Message';
-import { BotBadge, ChatIcon, EditMark } from './parts';
+import { BotBadge, ChatIcon, EditMark, RunMark, ToolsMark } from './parts';
+import { PANEL_FITS, PANEL_WIDTH, panelWidth, savePanel, usePanelStore } from './panel';
+import { parseSlash } from './slash';
+import { waitLabel } from './team';
+import { TeamPanel } from './TeamPanel';
+import { brainAbout } from './brain';
 
 /** How close to the end (px) still counts as "at the bottom". */
 const NEAR_BOTTOM = 40;
@@ -63,7 +84,6 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
     [chat.botIds, allBots],
   );
   const names = useMemo(() => bots.map((b) => b.name), [bots]);
-  const live = useChatsStore((s) => s.live[chat.id]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const mention = useCallback((name: string) => composer.current?.mention(name), []);
@@ -93,14 +113,16 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   useLayoutEffect(() => {
     const el = logRef.current;
     if (el && pinned) el.scrollTop = el.scrollHeight;
-  }, [pinned, count, working, chat.workingBotId, live]);
+  }, [pinned, count]);
   useEffect(() => {
     const el = logRef.current;
     if (!el || !pinned) return;
+    // Text that grows and pictures that arrive move the end too.
     const observer = new ResizeObserver(() => {
       el.scrollTop = el.scrollHeight;
     });
     observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => observer.disconnect();
   }, [pinned]);
   const onScroll = () => {
@@ -113,98 +135,314 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
     }
   };
 
-  const writer = working ? bots.find((b) => b.id === chat.workingBotId) : undefined;
+  // The team panel lies next to the conversation, or over it when there is no room.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const teamButton = useRef<HTMLButtonElement>(null);
+  const [width, setWidth] = useState(0);
+  const panel = usePanelStore();
+  const [drawer, setDrawer] = useState(false);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const fits = width >= PANEL_FITS;
+  const panelOpen = width > 0 && (fits ? panel.open : drawer);
+  const closeDrawer = () => {
+    setDrawer(false);
+    teamButton.current?.focus();
+  };
+  const toggleTeam = () => {
+    if (fits) savePanel({ open: !panel.open });
+    else setDrawer(!drawer);
+  };
+
+  const [tasksShown, setTasksShown] = useState(0);
+  const showTasks = () => {
+    if (fits) savePanel({ open: true });
+    else setDrawer(true);
+    setTasksShown((n) => n + 1);
+  };
+  const plan = () => {
+    if (!fits) setDrawer(false);
+    const main = bots[0]?.name;
+    if (main) composer.current?.prepend(`@${main} plan this and split it into tasks: `);
+  };
+
+  const drop = useFileDrop((files) => addPictures(chat.id, files));
+
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+  /** Scroll to the newest message of a bot and point it out. */
+  const showBot = (botId: string) => {
+    if (!fits) closeDrawer();
+    const log = logRef.current;
+    const found = log?.querySelectorAll(`[data-bot="${CSS.escape(botId)}"]`);
+    const el = found?.[found.length - 1];
+    if (!log || !el) return;
+    // Not `scrollIntoView`: that moves the whole window too.
+    log.scrollTop += el.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
+    clearTimeout(flashTimer.current);
+    log.querySelector('.flash')?.classList.remove('flash');
+    el.classList.add('flash');
+    flashTimer.current = setTimeout(() => el.classList.remove('flash'), 1600);
+  };
+
   const failed = chat.messages[count - 1]?.kind === 'error';
 
   return (
     <div
+      ref={rootRef}
       className="chat"
       onPointerDownCapture={() => {
         lastPress.current = performance.now();
       }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || fits || !drawer) return;
+        e.preventDefault();
+        closeDrawer();
+      }}
+      onPaste={(e) => {
+        if ((e.target as Element).closest('.task-form')) return;
+        const { files, types } = e.clipboardData;
+        // Office programs add a picture of the text that was copied.
+        if (files.length === 0 || types.includes('text/plain')) return;
+        e.preventDefault();
+        addPictures(chat.id, [...files]);
+        inputRef.current?.focus();
+      }}
+      {...drop.handlers}
     >
-      <ChatHeader chat={chat} bots={bots} onMention={bots.length > 1 ? mention : undefined} />
-      <FolderBar chat={chat} bots={bots} />
-      <div className="chat-log-wrap">
-        <div
-          ref={logRef}
-          className="chat-log scroll"
-          role="log"
-          aria-label={`Messages of ${chat.name}`}
-          tabIndex={0}
-          onScroll={onScroll}
-        >
-          <div className="chat-column">
-            {count === 0 && (
-              <EmptyChat
-                chat={chat}
-                bots={bots}
-                onPick={(text) => composer.current?.insert(text)}
-              />
-            )}
-            {chat.messages.map((m, i) => (
-              <Message
-                key={m.id}
-                message={m}
-                previous={chat.messages[i - 1]}
-                names={names}
-                fresh={Date.parse(m.at) > openedAt}
-                onReply={bots.length > 1 ? mention : undefined}
-              />
-            ))}
-            {writer && (
-              <LiveMessage
-                botId={writer.id}
-                name={writer.name}
-                live={live?.botId === writer.id ? live : undefined}
-                names={names}
-                next={chat.queuedBotIds.flatMap((id) => bots.find((b) => b.id === id)?.name ?? [])}
-              />
-            )}
-          </div>
-        </div>
-        {!pinned && (
-          <button
-            type="button"
-            className={`chat-jump ${count > seen ? 'new' : ''}`}
-            title="Go to the newest message"
-            onClick={() => setPinned(true)}
-          >
-            <Codicon name="arrow-down" />
-            {count > seen ? (
-              'New messages'
-            ) : (
-              <span className="sr-only">Go to the newest message</span>
-            )}
-          </button>
-        )}
-      </div>
-      {chat.state === 'paused' && (
-        <div className="chat-paused" role="status">
-          <Codicon name="debug-pause" />
-          <span className="msg">{failed ? 'A bot could not answer.' : 'The bots are paused.'}</span>
-          <button type="button" className="btn" onClick={() => void continueChat(chat.id)}>
-            Continue
-          </button>
+      {drop.over && (
+        <div className="chat-drop">
+          <Codicon name="file-media" />
+          Drop pictures here
         </div>
       )}
-      <Composer
-        ref={composer}
-        chatId={chat.id}
-        inputRef={inputRef}
-        bots={bots}
-        main={chat.kind === 'group' ? bots[0]?.name : undefined}
-        workingBotId={working ? chat.workingBotId : null}
-        queued={chat.queuedBotIds}
-        label={`Message ${chat.name}`}
-        working={working}
-        onSend={(text) => {
-          setPinned(true);
-          return sendChat(chat.id, text);
-        }}
-        onStop={() => void stopChat(chat.id)}
-      />
+      <ChatHeader chat={chat} bots={bots} onMention={bots.length > 1 ? mention : undefined}>
+        <TeamButton
+          ref={teamButton}
+          working={chat.workingBotIds.length}
+          asking={chat.asks.length > 0}
+          total={bots.length}
+          open={panelOpen}
+          onClick={toggleTeam}
+        />
+      </ChatHeader>
+      <FolderBar chat={chat} bots={bots} />
+      <div className="chat-body">
+        <div className="chat-main">
+          <div className="chat-log-wrap">
+            <div
+              ref={logRef}
+              className="chat-log scroll"
+              role="log"
+              aria-label={`Messages of ${chat.name}`}
+              tabIndex={0}
+              onScroll={onScroll}
+            >
+              <div className="chat-column">
+                {count === 0 && (
+                  <EmptyChat
+                    chat={chat}
+                    bots={bots}
+                    onPick={(text) => composer.current?.insert(text)}
+                  />
+                )}
+                {chat.messages.map((m, i) => (
+                  <Message
+                    key={m.id}
+                    chatId={chat.id}
+                    message={m}
+                    previous={chat.messages[i - 1]}
+                    names={names}
+                    fresh={Date.parse(m.at) > openedAt}
+                    onReply={bots.length > 1 ? mention : undefined}
+                  />
+                ))}
+                <LiveMessages chat={chat} bots={bots} names={names} />
+              </div>
+            </div>
+            {!pinned && (
+              <button
+                type="button"
+                className={`chat-jump ${count > seen ? 'new' : ''}`}
+                title="Go to the newest message"
+                onClick={() => setPinned(true)}
+              >
+                <Codicon name="arrow-down" />
+                {count > seen ? (
+                  'New messages'
+                ) : (
+                  <span className="sr-only">Go to the newest message</span>
+                )}
+              </button>
+            )}
+          </div>
+          {chat.state === 'paused' && (
+            <div className="chat-paused" role="status">
+              <Codicon name="debug-pause" />
+              <span className="msg">
+                {failed ? 'A bot could not answer.' : 'The bots are paused.'}
+              </span>
+              <button type="button" className="btn" onClick={() => void continueChat(chat.id)}>
+                Continue
+              </button>
+            </div>
+          )}
+          <Composer
+            ref={composer}
+            chatId={chat.id}
+            inputRef={inputRef}
+            bots={bots}
+            main={chat.kind === 'group' ? bots[0]?.name : undefined}
+            workingBotIds={chat.workingBotIds}
+            queued={chat.queuedBotIds}
+            label={`Message ${chat.name}`}
+            working={working}
+            onSend={(text, images) => {
+              const command = parseSlash(
+                text,
+                bots.map((b) => b.name),
+              );
+              if (command) return runSlash(chat.id, command, showTasks);
+              setPinned(true);
+              return sendChat(chat.id, text, images);
+            }}
+            onStop={() => void stopChat(chat.id)}
+          />
+        </div>
+        {panelOpen && fits && (
+          <div className="team-dock" style={{ width: panelWidth(panel.width, width) }}>
+            <Sash
+              orientation="vertical"
+              style={{ left: 0 }}
+              label="Resize the team panel"
+              onStart={() => panelWidth(panel.width, width)}
+              onMove={(start, delta) =>
+                usePanelStore.setState({ width: panelWidth(start - delta, width) })
+              }
+              onEnd={() => savePanel({})}
+              onReset={() => savePanel({ width: PANEL_WIDTH })}
+            />
+            <TeamPanel
+              chat={chat}
+              bots={bots}
+              onShow={showBot}
+              onPlan={plan}
+              showTasks={tasksShown}
+            />
+          </div>
+        )}
+        {panelOpen && !fits && (
+          <>
+            <div className="team-scrim" aria-hidden onPointerDown={closeDrawer} />
+            <div className="team-drawer">
+              <TeamPanel
+                chat={chat}
+                bots={bots}
+                onShow={showBot}
+                onPlan={plan}
+                showTasks={tasksShown}
+                onClose={closeDrawer}
+              />
+            </div>
+          </>
+        )}
+      </div>
     </div>
+  );
+}
+
+/** What the bots are writing. Apart, so that only this renders at every word. */
+function LiveMessages({
+  chat,
+  bots,
+  names,
+}: {
+  chat: ChatDetail;
+  bots: Bot[];
+  names: readonly string[];
+}) {
+  const turns = useChatsStore((s) => s.live[chat.id]);
+  const find = (id: string) => bots.find((b) => b.id === id) ?? [];
+  const writers = writersOf(chat, turns).flatMap(find);
+  const next = chat.queuedBotIds
+    .flatMap(find)
+    .map((b) => b.name)
+    .join(', ');
+  const asks = (botId: string) => chat.asks.filter((a) => a.botId === botId);
+  const card = (a: ChatAsk) => (
+    <AskCard
+      key={a.id}
+      chatId={chat.id}
+      ask={a}
+      name={bots.find((b) => b.id === a.botId)?.name ?? 'A bot'}
+    />
+  );
+  return (
+    <>
+      {writers.map((b, i) => (
+        <Fragment key={b.id}>
+          <LiveMessage
+            chatId={chat.id}
+            botId={b.id}
+            name={b.name}
+            turn={turns?.[b.id]}
+            names={names}
+            next={i === writers.length - 1 ? next : ''}
+            waiting={waitLabel(turns?.[b.id], bots)}
+          />
+          {asks(b.id).map(card)}
+        </Fragment>
+      ))}
+      {chat.asks.filter((a) => !writers.some((b) => b.id === a.botId)).map(card)}
+    </>
+  );
+}
+
+/** Shows and hides the team panel; tells how many bots are working. */
+function TeamButton({
+  ref,
+  working,
+  asking,
+  total,
+  open,
+  onClick,
+}: {
+  ref: Ref<HTMLButtonElement>;
+  working: number;
+  /** A bot waits for the user. */
+  asking: boolean;
+  total: number;
+  open: boolean;
+  onClick: () => void;
+}) {
+  const label = open ? 'Hide the team' : 'Show the team';
+  let busy = working ? `${working} of ${total} working` : '';
+  if (asking) busy += ', needs you';
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="icon-btn team-button"
+      title={busy ? `${label} (${busy})` : label}
+      aria-label={busy ? `Team, ${busy}` : 'Team'}
+      aria-expanded={open}
+      onClick={onClick}
+    >
+      {working > 0 && (
+        <>
+          <span className={`status-dot ${asking ? 'waiting' : 'working'}`} aria-hidden />
+          <span>{working}</span>
+        </>
+      )}
+      <Codicon name={open ? 'layout-sidebar-right' : 'layout-sidebar-right-off'} />
+    </button>
   );
 }
 
@@ -212,37 +450,55 @@ function ChatHeader({
   chat,
   bots,
   onMention,
+  children,
 }: {
   chat: ChatDetail;
   bots: Bot[];
   onMention?: (name: string) => void;
+  /** More buttons. */
+  children?: ReactNode;
 }) {
   const editors = editorsIn(chat.cwd, bots);
+  const runners = runnersIn(chat.cwd, bots);
   return (
     <header className="chat-header">
       <span className="chat-header-icon">
-        <ChatIcon kind={chat.kind} state="idle" />
+        <ChatIcon kind={chat.kind} />
       </span>
       <h2 title={chat.name}>{chat.name}</h2>
       <ul className="chat-bots" aria-label="Bots">
         {bots.map((b, i) => {
           const main = chat.kind === 'group' && bots.length > 1 && i === 0;
-          const about = `${b.name}${main ? ' (main bot)' : ''}\nAccount ${b.profile}`;
+          const tools = toolNames(b);
+          const asking = chat.asks.some((a) => a.botId === b.id);
+          const label = onMention ? `Mention ${b.name}` : b.name;
+          let about = `${b.name}${main ? ' (main bot)' : ''}\nAccount ${b.profile}\n${brainAbout(b)}`;
+          if (b.canSearch) about += '\nCan search the web';
           return (
             <li key={b.id}>
               <button
                 type="button"
                 title={b.role ? `${about}\n${b.role}` : about}
-                aria-label={onMention ? `Mention ${b.name}` : b.name}
+                aria-label={tools ? `${label}, can use ${tools}` : label}
                 disabled={!onMention}
                 onClick={() => onMention?.(b.name)}
               >
                 <BotBadge botId={b.id} name={b.name} />
                 <span>{b.name}</span>
                 {editors.includes(b) && <EditMark title={`${b.name} can change files here`} />}
+                {runners.includes(b) && (
+                  <RunMark title={`${b.name} can run commands here, asks you first`} />
+                )}
+                {tools && (
+                  <ToolsMark title={`${b.name} can use ${tools}`} servers={usesServers(b)} />
+                )}
                 {main && <Codicon name="star-full" title="Main bot" />}
-                {chat.state === 'working' && chat.workingBotId === b.id && (
-                  <span className="status-dot working" role="img" aria-label="Writing" />
+                {chat.workingBotIds.includes(b.id) && (
+                  <span
+                    className={`status-dot ${asking ? 'waiting' : 'working'}`}
+                    role="img"
+                    aria-label={asking ? 'Waiting for you' : 'Working'}
+                  />
                 )}
               </button>
             </li>
@@ -250,6 +506,7 @@ function ChatHeader({
         })}
       </ul>
       <IconButton icon="edit" label="Edit Chat..." onClick={() => editChatDialog(chat.id)} />
+      {children}
     </header>
   );
 }

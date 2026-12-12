@@ -8,6 +8,7 @@ import { THEMES } from '../../themes/themes';
 import { Codicon } from '../primitives';
 import { ViewTitle } from './common';
 import { MachinesSection } from './MachinesSection';
+import { ToolsSection } from './ToolsSection';
 
 /** Text/number input that commits on blur or Enter. */
 function CommitInput({
@@ -173,6 +174,8 @@ export function SettingsView() {
           </select>
         </Setting>
 
+        <ToolsSection save={save} />
+
         <MachinesSection />
 
         <div className="pane-header bordered" style={{ paddingLeft: 20, cursor: 'default' }}>
@@ -181,7 +184,7 @@ export function SettingsView() {
         <Setting
           category="Notifications"
           title="Desktop"
-          description="Show a desktop notification for a session you are not looking at when it:"
+          description="Show a desktop notification for a session or chat you are not looking at when it:"
         >
           <label className="check" style={{ marginBottom: 6 }}>
             <input

@@ -36,6 +36,12 @@ describe('unread chat messages', () => {
     expect(unreadCount(chat('a', 4), read)).toBe(0);
   });
 
+  it('starts over when a chat is cleared', () => {
+    let read = updateRead({}, [chat('a', 9)], new Set(['a']));
+    read = updateRead(read, [chat('a', 0)], none);
+    expect(unreadCount(chat('a', 2), read)).toBe(2);
+  });
+
   it('forgets deleted chats and reports no change as the same object', () => {
     const read = updateRead({}, [chat('a', 1), chat('b', 1)], none);
     expect(updateRead(read, [chat('a', 1), chat('b', 1)], none)).toBe(read);
@@ -64,11 +70,13 @@ describe('marking chats as read', () => {
     cwd: null,
     botIds: [],
     state: 'idle',
-    workingBotId: null,
+    workingBotIds: [],
     queuedBotIds: [],
+    asks: [],
     lastMessage: null,
     replyCount,
     createdAt: '',
+    cleanDays: null,
   });
 
   it('follows the tabs on screen and the window', () => {

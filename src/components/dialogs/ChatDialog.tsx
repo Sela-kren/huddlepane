@@ -1,9 +1,10 @@
 import { useState } from 'react';
 
 import { openChatTab } from '../../app/chatCommands';
-import { folderAccess } from '../../chat/access';
-import { BotBadge, EditMark } from '../../chat/parts';
-import { chatCreate, chatUpdate, pickFolder, toAppError } from '../../ipc/api';
+import { folderAccess, toolNames, usesServers } from '../../chat/access';
+import { brainLabel } from '../../chat/brain';
+import { BotBadge, EditMark, RunMark, SearchMark, ToolsMark } from '../../chat/parts';
+import { chatCreate, chatSetCleanup, chatUpdate, pickFolder, toAppError } from '../../ipc/api';
 import type { AppError, ChatKind, ChatSummary } from '../../ipc/types';
 import { useChatsStore } from '../../stores/chats';
 import { useUiStore, type ChatDraft } from '../../stores/ui';
@@ -11,6 +12,7 @@ import { Codicon } from '../primitives';
 import { Modal } from './Modal';
 
 const MAX_DIRECT = 2;
+const MAX_CLEAN_DAYS = 365;
 
 const KINDS: { kind: ChatKind; label: string; text: string }[] = [
   { kind: 'direct', label: 'Direct', text: 'One bot, or two that talk to each other.' },
@@ -26,16 +28,23 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
   const [botIds, setBotIds] = useState<string[]>(draft?.botIds ?? chat?.botIds ?? []);
   const [name, setName] = useState(draft?.name ?? chat?.name ?? '');
   const [cwd, setCwd] = useState(draft?.cwd ?? chat?.cwd ?? '');
+  const hadDays = draft ? (draft.cleanDays ?? null) : (chat?.cleanDays ?? null);
+  const [clean, setClean] = useState(hadDays !== null);
+  const [days, setDays] = useState(String(hadDays ?? 7));
   const [error, setError] = useState<AppError | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const dayCount = Number(days);
+  const daysOk = Number.isInteger(dayCount) && dayCount >= 1 && dayCount <= MAX_CLEAN_DAYS;
+  const cleanDays = clean && daysOk ? dayCount : null;
   const full = kind === 'direct' && botIds.length >= MAX_DIRECT;
-  const canSubmit = botIds.length > 0 && !(chat && !name.trim()) && !busy;
+  const canSubmit = botIds.length > 0 && !(chat && !name.trim()) && !(clean && !daysOk) && !busy;
   const generatedName = botIds
     .flatMap((id) => bots.find((b) => b.id === id)?.name ?? [])
     .join(kind === 'direct' ? ' & ' : ', ');
 
-  const access = folderAccess(bots.filter((b) => botIds.includes(b.id)));
+  const members = bots.filter((b) => botIds.includes(b.id));
+  const access = folderAccess(members);
 
   const toggle = (id: string) => {
     setError(null);
@@ -50,6 +59,9 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
       const store = useChatsStore.getState();
       if (chat) {
         store.applyDetail(await chatUpdate(chat.id, name.trim(), cwd.trim() || null, botIds));
+        if (cleanDays !== (chat.cleanDays ?? null)) {
+          store.applyDetail(await chatSetCleanup(chat.id, cleanDays));
+        }
       } else {
         const created = await chatCreate({
           kind,
@@ -57,6 +69,7 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
           cwd: cwd.trim() || undefined,
           botIds,
         });
+        if (cleanDays !== null) await chatSetCleanup(created.id, cleanDays);
         // The list must know the chat before its tab opens.
         await store.refresh();
         openChatTab(created.id);
@@ -145,7 +158,14 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
                   <BotBadge botId={b.id} name={b.name} />
                   <span className="chat-pick-name">{b.name}</span>
                   {b.canEdit && <EditMark />}
-                  <span className="hint">{b.role || b.profile}</span>
+                  {b.canRun && <RunMark />}
+                  {b.canSearch && <SearchMark />}
+                  {b.tools.length > 0 && (
+                    <ToolsMark title={`Can use ${toolNames(b)}`} servers={usesServers(b)} />
+                  )}
+                  <span className="hint">
+                    {b.role || [b.profile, brainLabel(b)].filter(Boolean).join(' · ')}
+                  </span>
                 </label>
                 {main && <span className="count-badge">Main bot</span>}
                 {kind === 'group' && picked && !main && (
@@ -169,7 +189,11 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
             onClick={() =>
               openDialog({
                 kind: 'bot',
-                returnTo: { kind: 'chat', chat, draft: { kind, name, cwd, botIds } },
+                returnTo: {
+                  kind: 'chat',
+                  chat,
+                  draft: { kind, name, cwd, botIds, cleanDays: clean ? dayCount : null },
+                },
               })
             }
           >
@@ -212,7 +236,9 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
             className="input"
             style={{ flex: 1 }}
             value={cwd}
-            placeholder="Leave empty to just talk"
+            placeholder={
+              members.some(usesServers) ? 'Leave empty for no folder' : 'Leave empty to just talk'
+            }
             spellCheck={false}
             onChange={(e) => {
               setCwd(e.target.value);
@@ -224,6 +250,41 @@ export function ChatDialog({ chat, draft }: { chat?: ChatSummary; draft?: ChatDr
           </button>
         </div>
         <span className="hint">{access}</span>
+      </div>
+
+      <div className="field">
+        <div className="chat-cleanup">
+          <label className="check chat-check">
+            <input
+              type="checkbox"
+              checked={clean}
+              aria-describedby="chat-clean-hint"
+              onChange={(e) => setClean(e.target.checked)}
+            />
+            <span>Delete pictures and bot files after</span>
+          </label>
+          <input
+            type="number"
+            className={`input ${clean && !daysOk ? 'invalid' : ''}`}
+            min={1}
+            max={MAX_CLEAN_DAYS}
+            value={days}
+            disabled={!clean}
+            aria-label="Days"
+            aria-invalid={clean && !daysOk}
+            onChange={(e) => setDays(e.target.value)}
+          />
+          <span>days</span>
+        </div>
+        <span
+          className="hint"
+          id="chat-clean-hint"
+          style={clean && !daysOk ? { color: 'var(--error)' } : undefined}
+        >
+          {clean && !daysOk
+            ? `Pick between 1 and ${MAX_CLEAN_DAYS} days.`
+            : 'For chats you use for a while only. Messages stay, and your project folder is never touched.'}
+        </span>
       </div>
     </Modal>
   );
