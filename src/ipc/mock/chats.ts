@@ -14,6 +14,7 @@ import { mentionedNames } from '../../chat/mentions';
 import type {
   AppError,
   Bot,
+  BotContext,
   BotStep,
   ChatAsk,
   ChatDetail,
@@ -47,6 +48,7 @@ interface MockChat {
   pending: string[];
   tasks: ChatTask[];
   cleanDays?: number | null;
+  contexts?: Record<string, BotContext>;
 }
 
 export interface MockChatsData {
@@ -161,6 +163,9 @@ const STEPS: BotStep[] = [
   { tool: 'Grep', target: 'login', failed: false },
   { tool: 'Read', target: 'src/login.ts', failed: false },
 ];
+
+/** The tokens a fake turn adds to what a bot remembers. */
+const GROWTH = 58_000;
 
 const SERVER_TOOLS = [
   'get_objects_summary',
@@ -308,7 +313,12 @@ export class MockChats {
           str('name'),
           str('role'),
           str('profile'),
-          { canEdit: args.canEdit, canRun: args.canRun, canSearch: args.canSearch },
+          {
+            canEdit: args.canEdit,
+            canRun: args.canRun,
+            canSearch: args.canSearch,
+            autoRun: args.autoRun,
+          },
           [...new Set(list('tools'))],
           { model: str('model'), effort: str('effort') },
         );
@@ -462,7 +472,7 @@ export class MockChats {
 
   private detail(c: MockChat): ChatDetail {
     const { messages, tasks } = structuredClone(c);
-    return { ...this.summary(c), messages, tasks };
+    return { ...this.summary(c), messages, tasks, contexts: { ...c.contexts } };
   }
 
   private push(c: MockChat, kind: ChatMessage['kind'], bot: Bot | null, text: string): void {
@@ -483,7 +493,7 @@ export class MockChats {
     name: string,
     role: string,
     profile: string,
-    can: Record<'canEdit' | 'canRun' | 'canSearch', unknown>,
+    can: Partial<Record<'canEdit' | 'canRun' | 'canSearch' | 'autoRun', unknown>>,
     tools: string[],
     brain: { model: string; effort: string } = { model: '', effort: '' },
   ): Bot {
@@ -513,12 +523,21 @@ export class MockChats {
       canSearch: can.canSearch === true,
       tools,
     };
+    if (can.autoRun === true && agent === 'claude' && (bot.canRun || bot.canSearch)) {
+      bot.autoRun = true;
+    }
     if (brain.model) bot.model = brain.model;
     const effort = brain.effort.toLowerCase();
     if (effort && (agent === 'codex' || CLAUDE_EFFORTS.includes(effort))) bot.effort = effort;
     if (id) {
       if (!this.bot(id)) throw err('bot_not_found', 'That bot no longer exists.');
-      const busy = data.chats.find((c) => c.botIds.includes(id) && this.busyChat(c));
+      const { model, effort: level } = this.bot(id) ?? {};
+      const sameTalk =
+        JSON.stringify({ ...bot, model, effort: level }) ===
+        JSON.stringify({ ...this.bot(id), model, effort: level });
+      const busy = sameTalk
+        ? undefined
+        : data.chats.find((c) => c.botIds.includes(id) && this.busyChat(c));
       if (busy) throw this.busy(busy);
       data.bots = data.bots.map((b) => (b.id === id ? bot : b));
     } else {
@@ -542,6 +561,14 @@ export class MockChats {
 
   private busyChat(c: MockChat): boolean {
     return this.rt(c.id).turns.size > 0;
+  }
+
+  /** Like `ChatRec::free`: one bot is free when it does not work itself. */
+  private mustBeFree(c: MockChat, botId: string): void {
+    if (!botId && this.busyChat(c)) throw this.busy(c);
+    if (botId && this.rt(c.id).turns.has(botId)) {
+      throw err('chat_busy', 'This bot is working. Wait until it is done, or stop it first.');
+    }
   }
 
   private busy(c: MockChat): AppError {
@@ -684,6 +711,7 @@ export class MockChats {
     if (delay >= 200) delay *= 2 + 1.7 * c.botIds.indexOf(botId);
     if (/\bslowly\b/i.test(asked)) delay *= 5;
     const startedAt = Date.now();
+    const before = c.contexts?.[botId]?.used ?? 14_000;
     const planned = stepsOf(bot, c.cwd);
     if (bot?.canSearch && /\bsearch\b/i.test(asked)) {
       planned.push({ tool: 'WebSearch', target: 'roof tile colors', failed: false });
@@ -716,6 +744,7 @@ export class MockChats {
         images: images.slice(0, Math.floor(part * 1.6 * images.length)),
         startedAt,
         waiting: /\bslowly\b/i.test(asked) ? this.heldBy(rt, botId) : null,
+        context: { used: before + Math.round(part * GROWTH), window: null },
       });
     };
     const tick = () => {
@@ -734,6 +763,7 @@ export class MockChats {
       show();
       if (worked < delay || turn.answered) return;
       this.endTurn(rt, botId);
+      c.contexts = { ...c.contexts, [botId]: { used: before + GROWTH, window: 400_000 } };
       const ms = Date.now() - startedAt;
       this.reply(c, rt, botId, { steps: [...planned, ...extra], images, ms, taskId });
       this.run(c);
@@ -877,10 +907,12 @@ export class MockChats {
   }
 
   private clear(c: MockChat, botId: string): ChatDetail {
-    if (this.busyChat(c)) throw this.busy(c);
+    this.mustBeFree(c, botId);
     if (botId) {
+      delete c.contexts?.[botId];
       this.push(c, 'notice', null, `${this.bot(botId)?.name} forgot what was said here.`);
     } else {
+      c.contexts = {};
       c.messages = [];
       c.pending = [];
       c.tasks = [];
@@ -890,7 +922,7 @@ export class MockChats {
   }
 
   private compact(c: MockChat, botId: string): ChatDetail {
-    if (this.busyChat(c)) throw this.busy(c);
+    this.mustBeFree(c, botId);
     const said = new Set(c.messages.filter((m) => m.kind === 'bot').map((m) => m.botId));
     const bots = this.members(c).filter((b) => said.has(b.id) && (!botId || b.id === botId));
     if (bots.length === 0) {
@@ -907,13 +939,15 @@ export class MockChats {
         images: [],
         startedAt: Date.now(),
         waiting: null,
+        context: null,
       });
       rt.turns.set(bot.id, {
         compact: true,
         timer: setTimeout(() => {
           this.endTurn(rt, bot.id);
+          delete c.contexts?.[bot.id];
           rt.compacted.push(bot.name);
-          if (rt.turns.size === 0) {
+          if (![...rt.turns.values()].some((t) => t.compact)) {
             const names = rt.compacted.splice(0).join(', ');
             this.push(c, 'notice', null, `${names} shortened what they remember.`);
           }

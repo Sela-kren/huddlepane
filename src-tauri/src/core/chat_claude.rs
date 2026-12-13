@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::chat::{
     BotRunner, BotStep, BotTurn, LiveTurn, Reply, ToolAsk, TurnError, TurnHost, Verdict,
 };
+use super::chat_context::{self, BotContext};
 use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS, Want};
 use super::error::AppError;
 use super::fsutil;
@@ -270,6 +271,9 @@ struct Stream {
     other: String,
     /// Not picked up yet.
     wants: Vec<Want>,
+    /// The model that answers, and the tokens that went to it last.
+    model: String,
+    prompt: u64,
 }
 
 impl Follow for Stream {
@@ -316,7 +320,10 @@ impl Stream {
             return;
         };
         match v["type"].as_str().unwrap_or_default() {
-            "result" => self.result = line.to_string(),
+            "result" => {
+                self.result = line.to_string();
+                self.window(&v["modelUsage"]);
+            }
             "stream_event" => self.event(&v["event"]),
             "control_request" if v["request"]["subtype"] == "can_use_tool" => {
                 let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -343,6 +350,9 @@ impl Stream {
                         continue;
                     }
                     let id = c["tool_use_id"].as_str().unwrap_or_default();
+                    let before = self.live.running.len();
+                    self.live.running.retain(|(x, _)| x != id);
+                    self.changed |= self.live.running.len() < before;
                     if c["is_error"] == true {
                         self.failed(id, &c["content"].to_string());
                     } else {
@@ -356,7 +366,14 @@ impl Stream {
 
     fn event(&mut self, e: &Value) {
         match e["type"].as_str().unwrap_or_default() {
-            "message_start" => self.fresh = true,
+            "message_start" => {
+                self.fresh = true;
+                let message = &e["message"];
+                self.model = message["model"].as_str().unwrap_or_default().to_string();
+                self.prompt = chat_context::claude_prompt(&message["usage"]);
+                self.count(&message["usage"]);
+            }
+            "message_delta" => self.count(&e["usage"]),
             "content_block_delta" => {
                 let Some(text) = e["delta"]["text"].as_str() else {
                     return;
@@ -371,8 +388,38 @@ impl Stream {
         }
     }
 
+    /// How full the conversation is, counting what was just written.
+    fn count(&mut self, usage: &Value) {
+        let used = self.prompt + usage["output_tokens"].as_u64().unwrap_or_default();
+        if self.prompt == 0 || self.live.context.is_some_and(|c| c.used == used) {
+            return;
+        }
+        let window = self.live.context.and_then(|c| c.window);
+        self.live.context = Some(BotContext { used, window });
+        self.changed = true;
+    }
+
+    /// How much fits. Other models in the list did small side jobs.
+    fn window(&mut self, models: &Value) {
+        let Some(context) = &mut self.live.context else {
+            return;
+        };
+        let own = |name: &String| !self.model.is_empty() && name.starts_with(&self.model);
+        let models = models.as_object();
+        let size = |m: &Value| m["contextWindow"].as_u64();
+        context.window = models
+            .and_then(|all| size(all.iter().find(|(name, _)| own(name))?.1))
+            .or_else(|| models?.values().filter_map(size).max());
+        self.changed = true;
+    }
+
     fn step(&mut self, call: &Value, cwd: &Path) {
         let id = call["id"].as_str().unwrap_or_default();
+        if !self.live.running.iter().any(|(x, _)| x == id) {
+            let tool = call["name"].as_str().unwrap_or_default();
+            self.live.running.push((id.to_string(), tool.to_string()));
+            self.changed = true;
+        }
         if self.ids.len() >= MAX_STEPS || self.ids.iter().any(|x| x == id) {
             return;
         }
@@ -481,7 +528,11 @@ impl BotRunner for ClaudeBotRunner {
             let _ = std::fs::remove_file(mcp_file(turn)); // It can hold keys.
         }
         let (stream, stderr) = done?;
-        parse_reply(&stream.output(), &stderr, &turn.profile.name).map(Reply::from)
+        let text = parse_reply(&stream.output(), &stderr, &turn.profile.name)?;
+        Ok(Reply {
+            context: stream.live.context,
+            ..Reply::from(text)
+        })
     }
 }
 
@@ -509,6 +560,7 @@ mod tests {
             edit: false,
             run: false,
             search: false,
+            auto_run: false,
             pictures: Vec::new(),
             model: None,
             effort: None,
@@ -573,15 +625,24 @@ mod tests {
     #[test]
     fn keeps_pictures_of_mcp_tools() {
         let mut s = Stream::default();
-        let mut feed = |v: Value| s.line(&v.to_string(), Path::new("/tmp"));
+        let feed = |s: &mut Stream, v: Value| s.line(&v.to_string(), Path::new("/tmp"));
         for (id, name) in [("m1", "mcp__blender__screenshot"), ("r1", "Read")] {
-            feed(json!({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": id, "name": name, "input": {}}]}}));
-            feed(json!({"type": "user", "message": {"content": [
+            feed(
+                &mut s,
+                json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": name, "input": {}}]}}),
+            );
+            // Running until its result comes, so other bots wait for it.
+            assert_eq!(s.live.running, [(id.to_string(), name.to_string())]);
+            feed(
+                &mut s,
+                json!({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": id, "content": [
                     {"type": "text", "text": "here"},
                     {"type": "image", "source": {"type": "base64",
-                        "media_type": "image/png", "data": "aGk="}}]}]}}));
+                        "media_type": "image/png", "data": "aGk="}}]}]}}),
+            );
+            assert!(s.live.running.is_empty());
         }
         assert_eq!(s.pictures(), [b"hi"]);
         assert!(s.pictures().is_empty());
@@ -732,6 +793,22 @@ mod tests {
         // The text so far stays until the next message has some.
         assert!(feed(start()).is_none());
         assert_eq!(feed(say("Done")).unwrap().text, "Done");
+
+        // How full the conversation is, and how much fits.
+        let usage = json!({"input_tokens": 2, "cache_creation_input_tokens": 100,
+            "cache_read_input_tokens": 900, "output_tokens": 1});
+        let start = json!({"type": "message_start",
+            "message": {"model": "claude-opus-5-5", "usage": usage}});
+        assert_eq!(feed(event(start)).unwrap().context.unwrap().used, 1003);
+        let delta = event(json!({"type": "message_delta", "usage": {"output_tokens": 48}}));
+        let context = feed(delta.clone()).unwrap().context.unwrap();
+        assert_eq!((context.used, context.window), (1050, None));
+        assert!(feed(delta).is_none());
+        let result = json!({"type": "result", "modelUsage": {
+            "claude-haiku-5-5": {"contextWindow": 200_000},
+            "claude-opus-5-5[1m]": {"contextWindow": 1_000_000}}});
+        let context = feed(result).unwrap().context.unwrap();
+        assert_eq!((context.used, context.window), (1050, Some(1_000_000)));
 
         // The outcome comes last, whatever else was printed.
         s.line(

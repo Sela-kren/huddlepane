@@ -204,6 +204,9 @@
 .team-card.error .team-status .codicon[class*='codicon-'] {
   color: var(--error);
 }
+.team-status .ctx {
+  margin-left: auto;
+}
 .team-error {
   display: -webkit-box;
   margin: 4px 0 0;

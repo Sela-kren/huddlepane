@@ -70,6 +70,7 @@ const ENV: EnvInfo = {
   platform: 'windows',
   defaultShell: 'pwsh.exe',
   homeDir: HOME,
+  windowsBuild: 26100,
 };
 
 const TOOLS: ToolInfo[] = [

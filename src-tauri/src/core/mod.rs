@@ -11,6 +11,7 @@ pub mod chat;
 pub mod chat_bots;
 pub mod chat_claude;
 pub mod chat_codex;
+pub mod chat_context;
 pub mod chat_models;
 mod chat_pictures;
 mod chat_process;
@@ -84,6 +85,9 @@ pub struct EnvInfo {
     /// The user's home folder: where a new shell opens when no session is
     /// active.
     pub home_dir: String,
+    /// The build of Windows, e.g. 26100: terminals wrap their text again after
+    /// a resize only when they know that its console can. `None` elsewhere.
+    pub windows_build: Option<u32>,
 }
 
 /// Outbound events. Implemented by the Tauri layer with `AppHandle::emit`.
@@ -1269,6 +1273,7 @@ impl Core {
             platform: std::env::consts::OS.to_string(),
             default_shell: launch::default_shell_name(self.inner.runner.as_ref()),
             home_dir: home_dir().to_string_lossy().into_owned(),
+            windows_build: windows_build(),
         })
     }
 
@@ -1302,6 +1307,17 @@ fn pump_batches(rx: &std::sync::mpsc::Receiver<Vec<u8>>, sink: &DataSink) {
             return;
         }
     }
+}
+
+#[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)] // `None` on other systems.
+fn windows_build() -> Option<u32> {
+    Some(windows_version::OsVersion::current().build)
+}
+
+#[cfg(not(windows))]
+fn windows_build() -> Option<u32> {
+    None
 }
 
 fn home_dir() -> PathBuf {

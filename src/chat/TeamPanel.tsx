@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { editBotDialog, openBotTerminal, stopChat } from '../app/chatCommands';
+import { openBotMenu } from '../app/botMenu';
+import { compactChat, openBotTerminal, stopChat } from '../app/chatCommands';
 import { Codicon } from '../components/primitives';
 import { IconButton } from '../components/views/common';
-import type { Bot, BotStep, ChatDetail } from '../ipc/types';
+import type { Bot, BotContext, BotStep, ChatDetail } from '../ipc/types';
 import { useChatsStore } from '../stores/chats';
 import { AskCard } from './AskCard';
+import { contextNow } from './context';
+import { ContextMeter } from './ContextMeter';
 import { formatDuration } from './format';
 import { BotBadge } from './parts';
 import { picturesOf } from './pictures';
@@ -73,13 +76,31 @@ export function TeamPanel({
       <header className="team-head">
         <h3>Team</h3>
         <span className="team-line">{teamLine(team)}</span>
+        {bots.length > 1 && Object.keys(chat.contexts).length > 0 && (
+          <button
+            type="button"
+            className="link"
+            title="Every bot shortens what it remembers, to use less of your limit"
+            disabled={chat.state === 'working'}
+            onClick={() => void compactChat(chat.id)}
+          >
+            Compact All
+          </button>
+        )}
         {onClose && <IconButton icon="close" label="Close" onClick={onClose} />}
       </header>
       <div ref={bodyRef} className="team-body scroll">
         {chat.kind === 'group' && <TaskList chat={chat} bots={bots} onPlan={onPlan} />}
         <ul className="team-cards">
           {team.map((m) => (
-            <Card key={m.bot.id} chatId={chat.id} member={m} bots={bots} onShow={onShow} />
+            <Card
+              key={m.bot.id}
+              chatId={chat.id}
+              member={m}
+              bots={bots}
+              context={contextNow(chat.contexts[m.bot.id], m.turn?.context)}
+              onShow={onShow}
+            />
           ))}
         </ul>
         {shown.length > 0 && (
@@ -109,11 +130,13 @@ function Card({
   chatId,
   member: { bot, status, turn, last, again, asks },
   bots,
+  context,
   onShow,
 }: {
   chatId: string;
   member: TeamMember;
   bots: readonly Bot[];
+  context: BotContext | undefined;
   onShow: (botId: string) => void;
 }) {
   const busy = isBusy(status);
@@ -147,8 +170,8 @@ function Card({
           />
           <IconButton
             icon="settings-gear"
-            label={`Edit ${bot.name}: model, effort, what it may do`}
-            onClick={() => editBotDialog(bot)}
+            label={`${bot.name}: memory, model, effort and settings`}
+            onClick={(e) => openBotMenu(e.currentTarget, chatId, bot, context, busy)}
           />
           {(busy || status === 'waiting') && (
             <IconButton
@@ -173,6 +196,7 @@ function Card({
           {status === 'error' && last && <Ago at={last.at} />}
         </span>
         {again && <span className="again">answers again after this</span>}
+        {context && <ContextMeter name={bot.name} context={context} />}
       </div>
       {asks.map((a) => (
         <AskCard key={a.id} chatId={chatId} ask={a} name={bot.name} />

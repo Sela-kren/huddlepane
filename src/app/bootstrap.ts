@@ -68,7 +68,7 @@ export async function bootstrap(): Promise<() => void> {
   terminals.init({
     isStopped: (id) => getSession(id)?.status === 'stopped',
     settings: () => useSettingsStore.getState().settings,
-    platform: () => useUiStore.getState().env?.platform ?? null,
+    env: () => useUiStore.getState().env,
     onError: (message) => useUiStore.getState().pushToast({ kind: 'error', message }),
     onContextMenu: (id, x, y) => terminalContextMenu(id, x, y),
     // Learn right away whether the process is gone (instead of on the next tick).
@@ -89,7 +89,10 @@ export async function bootstrap(): Promise<() => void> {
     .catch((err: unknown) => reportError(err, 'Could not load settings'));
 
   envCheck()
-    .then((env) => useUiStore.getState().setEnv(env))
+    .then((env) => {
+      useUiStore.getState().setEnv(env);
+      terminals.applyEnv();
+    })
     .catch((err: unknown) => console.warn('env_check failed', err));
 
   // Events before the first list, so no change is missed.

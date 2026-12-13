@@ -10,6 +10,7 @@ const EDIT: BotRights = BotRights {
     edit: true,
     run: true,
     search: false,
+    auto_run: false,
 };
 
 /// What a bot does on one turn.
@@ -82,6 +83,10 @@ impl BotRunner for Script {
             Step::Id(id) => Ok(Reply {
                 text: "ok".into(),
                 session_id: Some(id.into()),
+                context: Some(BotContext {
+                    used: 1200,
+                    window: Some(200_000),
+                }),
             }),
             Step::Missing => Err(TurnError::SessionMissing),
             Step::Ask(tool, input) => {
@@ -719,7 +724,10 @@ fn a_codex_bot_only_reads() {
     f.send(&id, "@all hi");
     let talk = f.chat(ChatKind::Direct, &[&cx]);
     f.send(&talk, "hi");
-    let turns: Vec<BotTurn> = f.script.turns().into_iter().map(|(_, t)| t).collect();
+    // The two bots of the group start at once, in any order.
+    let mut turns: Vec<(String, BotTurn)> = f.script.turns();
+    turns[..2].sort_by_key(|(who, _)| who != "Cx");
+    let turns: Vec<BotTurn> = turns.into_iter().map(|(_, t)| t).collect();
     assert_eq!(turns[0].profile.agent, AgentKind::Codex);
     let told = |t: &BotTurn| std::fs::read_to_string(&t.system_file).unwrap();
     assert!(turns[0].files && !turns[0].edit);
@@ -756,7 +764,9 @@ fn a_bot_gets_the_tools_ticked_for_it() {
     let bot = save(None, "work", &["mcp:blender", "skill:blender-3d"]).unwrap();
     let id = f.chat(ChatKind::Group, &[&bot, &f.coder]);
     f.send(&id, "@all hi");
-    let turns = f.script.turns();
+    // The two bots start at once, in any order.
+    let mut turns = f.script.turns();
+    turns[..2].sort_by_key(|(who, _)| who != "Mo");
     let told = |i: usize| std::fs::read_to_string(&turns[i].1.system_file).unwrap();
     assert_eq!(turns[0].1.tools.servers[0].name, "blender");
     assert_eq!(turns[0].1.tools.skills[0].name, "blender-3d");
@@ -982,10 +992,18 @@ fn a_chat_can_be_cleared() {
     assert_eq!(busy.code, ErrorCode::ChatBusy);
     f.svc.chat_stop(&id, None).unwrap();
     f.settled(&id);
+    // Its pictures and the files of its bots go too.
+    let images = f.paths.chat_images_dir(&id);
+    let room = f.paths.chat_room_dir(&id);
+    for dir in [&images, &room] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"png").unwrap();
+    }
     let d = f.svc.chat_clear(&id, None).unwrap();
     assert!(d.messages.is_empty() && d.summary.state == ChatState::Idle);
+    assert!(!images.exists() && !room.exists());
     let kept = std::fs::read_dir(f.paths.trash_dir()).unwrap().count();
-    assert_eq!(kept, 1);
+    assert_eq!(kept, 3);
     let d = f.send(&id, "hi again");
     let last = f.script.turns().pop().unwrap().1;
     assert!(!last.resume && !last.prompt.contains("hello"));
@@ -1041,12 +1059,110 @@ fn bots_go_on_from_a_summary() {
     assert!(f.script.turns()[5].1.resume);
 }
 
+#[test]
+fn a_chat_knows_how_full_its_bots_are() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    f.script.push("Coder", &[Step::Id("t-1")]);
+    let d = f.send(&id, "@all hi");
+    // The other one did not say.
+    assert_eq!(d.contexts.len(), 1);
+    assert_eq!(d.contexts[&f.coder.id].used, 1200);
+    let svc = f.reloaded();
+    assert_eq!(svc.chat_get(&id).unwrap().contexts, d.contexts);
+
+    // One can be compacted while another works, but not while it works itself.
+    f.script.push("Reviewer", &[Step::Hold("there")]);
+    f.svc.chat_send(&id, "@Reviewer look", &[]).unwrap();
+    f.turn_count(3);
+    let busy = |bot| f.svc.chat_compact(&id, bot).unwrap_err().code;
+    let brain = |bot: &Bot| {
+        let opus = BotModel::new(Some("opus"), None).unwrap();
+        let none = BotRights::default();
+        let (id, name, role) = (Some(&*bot.id), &bot.name, &bot.role);
+        f.svc
+            .bot_save(id, name, role, &bot.profile, none, &[], &opus)
+            .unwrap()
+    };
+    assert_eq!(busy(Some(&*f.reviewer.id)), ErrorCode::ChatBusy);
+    assert_eq!(busy(None), ErrorCode::ChatBusy);
+    f.svc.chat_compact(&id, Some(&f.coder.id)).unwrap();
+    f.wait("the summary", || {
+        f.svc.chat_get(&id).unwrap().contexts.is_empty()
+    });
+    // So can clearing it, and another model for any of them.
+    f.svc.chat_clear(&id, Some(&f.coder.id)).unwrap();
+    let clear = |bot| f.svc.chat_clear(&id, bot).unwrap_err().code;
+    assert_eq!(clear(Some(&*f.reviewer.id)), ErrorCode::ChatBusy);
+    assert_eq!(clear(None), ErrorCode::ChatBusy);
+    assert_eq!(brain(&f.reviewer).model.as_deref(), Some("opus"));
+    let saved = f.reloaded().chat_get(&id).unwrap().summary;
+    assert_eq!(saved.queued_bot_ids, std::slice::from_ref(&f.reviewer.id));
+    f.script.release.store(true, Ordering::SeqCst);
+    let d = f.settled(&id);
+    assert_eq!(d.messages.last().unwrap().text, "there");
+}
+
+#[test]
+fn old_conversations_are_counted_after_a_start() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Direct, &[&f.coder]);
+    f.send(&id, "hi");
+    let session = f.script.turns()[0].1.session_id.clone();
+    let home = PathBuf::from(f.profiles.get("work").unwrap().config_dir);
+    let dir = home.join("projects").join("x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = r#"{"type":"assistant","message":{"usage":{"input_tokens":7}}}"#;
+    std::fs::write(dir.join(format!("{session}.jsonl")), line).unwrap();
+    let svc = f.reloaded();
+    f.wait("a count", || {
+        !svc.chat_get(&id).unwrap().contexts.is_empty()
+    });
+    assert_eq!(svc.chat_get(&id).unwrap().contexts[&f.coder.id].used, 7);
+}
+
 /// Wait for a question of a bot.
 fn asked(f: &Fixture, id: &str) -> ChatAsk {
     f.wait("a question", || {
         !f.svc.chat_get(id).unwrap().summary.asks.is_empty()
     });
     f.svc.chat_get(id).unwrap().summary.asks.remove(0)
+}
+
+#[test]
+fn an_auto_command_bot_runs_without_asking() {
+    let f = Fixture::new();
+    let dir = TempDir::new();
+    let auto = BotRights {
+        run: true,
+        search: true,
+        auto_run: true,
+        ..Default::default()
+    };
+    let bot = f
+        .svc
+        .bot_save(None, "Op", "", "work", auto, &[], &BotModel::default())
+        .unwrap();
+    assert!(bot.auto_run);
+    let id = f.chat_in(Some(dir.path()), ChatKind::Group, &[&bot]);
+    let rm = Step::Ask("Bash", r#"{"command": "rm x", "description": "tidy"}"#);
+    let page = Step::Ask("WebFetch", r#"{"url": "https://a.com/1"}"#);
+    f.script.push("Op", &[rm, page]);
+    assert_eq!(f.send(&id, "go").messages[1].text, "yes");
+    let d = f.send(&id, "go");
+    assert_eq!(d.messages[3].text, "yes");
+    assert!(d.summary.asks.is_empty());
+
+    // Not without commands or pages to allow, and not for Codex.
+    let none = BotRights {
+        auto_run: true,
+        ..Default::default()
+    };
+    let quiet = f
+        .svc
+        .bot_save(None, "Q", "", "work", none, &[], &BotModel::default())
+        .unwrap();
+    assert!(!quiet.auto_run);
 }
 
 #[test]
@@ -1135,7 +1251,7 @@ fn bots_take_turns_in_a_program() {
     let (a, b) = (bot("Aa"), bot("Bb"));
     let id = f.chat(ChatKind::Group, &[&a, &b]);
     let use_it = Step::Ask("mcp__blender__paint", "{}");
-    f.svc.desks().claim("other", "bot", "blender");
+    f.svc.desks().claim("other", "bot", "blender", false);
     f.script.push("Aa", std::slice::from_ref(&use_it));
     f.script.push("Bb", &[use_it.clone(), use_it]);
     f.svc.chat_send(&id, "@all go", &[]).unwrap();
@@ -1160,12 +1276,53 @@ fn bots_take_turns_in_a_program() {
     assert!(f.svc.desks().held.is_empty() && f.svc.desks().waits.is_empty());
 
     let mut desks = Desks::default();
-    let mut claim = |bot, server| desks.claim("c", bot, server);
+    let mut claim = |bot, server| desks.claim("c", bot, server, false);
     assert!(matches!(claim("a", "x"), Claim::Got));
     assert!(matches!(claim("b", "y"), Claim::Got));
     assert!(matches!(claim("a", "y"), Claim::Wait(_)));
     assert!(matches!(claim("b", "x"), Claim::Stuck));
     assert!(matches!(claim("a", "x"), Claim::Got));
+}
+
+#[test]
+fn bots_share_a_program_between_their_steps() {
+    let mut d = Desks::default();
+    let call = |tool: &str| vec![("1".to_string(), format!("mcp__blender__{tool}"))];
+    assert!(matches!(d.claim("c", "a", "blender", false), Claim::Got));
+    // Until a call of it is seen, it keeps the program (Codex is not seen).
+    d.note("c", "a", &[]);
+    assert!(matches!(d.claim("c", "b", "blender", true), Claim::Wait(_)));
+    // While a call runs, nobody goes between, not even to look.
+    d.note("c", "a", &call("execute_blender_code"));
+    assert!(matches!(d.claim("c", "b", "blender", true), Claim::Wait(_)));
+    assert!(matches!(
+        d.claim("c", "b", "blender", false),
+        Claim::Wait(_)
+    ));
+    // When it returned, others may look, and take it after a while.
+    d.note("c", "a", &[]);
+    assert!(matches!(d.claim("c", "b", "blender", true), Claim::Got));
+    assert!(matches!(
+        d.claim("c", "b", "blender", false),
+        Claim::Wait(_)
+    ));
+    let long_ago = Instant::now().checked_sub(HANDOVER).unwrap();
+    d.idle.insert("blender".into(), Some(long_ago));
+    assert!(matches!(d.claim("c", "b", "blender", false), Claim::Got));
+    assert_eq!(d.held["blender"].1, "b");
+    // Now a waits for b, and its calls go on when b is done.
+    assert!(matches!(
+        d.claim("c", "a", "blender", false),
+        Claim::Wait(_)
+    ));
+    d.release("c", "b");
+    assert!(matches!(d.claim("c", "a", "blender", false), Claim::Got));
+    assert!(d.idle.is_empty() && d.waits.is_empty());
+
+    // Tools that change nothing in the open Blender.
+    assert!(only_looks("get_objects_summary") && only_looks("search_api_docs"));
+    assert!(only_looks("execute_blender_code_for_cli"));
+    assert!(!only_looks("execute_blender_code") && !only_looks("render_viewport_to_path"));
 }
 
 #[test]
@@ -1479,8 +1636,12 @@ fn reload_keeps_the_chat_paused() {
     let before = f.script.turns().len();
     again.chat_continue(&id).unwrap();
     f.turn_count(before + 2);
-    let (who, turn) = f.script.turns()[before].clone();
-    assert_eq!(who, "Coder");
+    // Both go on, in any order.
+    let turns = f.script.turns();
+    let (_, turn) = turns[before..]
+        .iter()
+        .find(|(who, _)| who == "Coder")
+        .unwrap();
     assert!(turn.resume, "the conversation survives a restart");
 }
 

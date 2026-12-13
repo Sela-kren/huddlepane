@@ -158,7 +158,6 @@ export const LiveMessage = memo(function LiveMessage({
   name,
   turn,
   names,
-  next,
   waiting,
 }: {
   chatId: string;
@@ -166,8 +165,6 @@ export const LiveMessage = memo(function LiveMessage({
   name: string;
   turn: LiveTurn | undefined;
   names: readonly string[];
-  /** Who speaks after this: `Ann, Ben`. */
-  next: string;
   /** What it has to wait for, if anything. */
   waiting: string;
 }) {
@@ -188,15 +185,10 @@ export const LiveMessage = memo(function LiveMessage({
       <div className="chat-meta">
         <span className="chat-author">{name}</span>
         {turn && <Elapsed since={turn.startedAt} />}
-        {next && <span className="chat-next">Next: {next}</span>}
       </div>
       <div className={`chat-text ${turn?.writing ? 'writing' : ''}`}>
         <Steps steps={steps} now={using} />
-        {text ? (
-          <MessageText text={text} names={names} markdown />
-        ) : (
-          steps.length === 0 && !waiting && <span className="chat-shimmer">Thinking...</span>
-        )}
+        {text && <MessageText text={text} names={names} markdown />}
         {waiting && (
           <div className="chat-waiting">
             <Codicon name="clock" />

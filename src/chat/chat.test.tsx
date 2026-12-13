@@ -147,6 +147,9 @@ describe('folder access', () => {
       'Can search the web',
       'Can use x',
     ]);
+    expect(abilities({ ...none, canRun: true, autoRun: true })).toEqual([
+      'Auto command: runs commands without asking',
+    ]);
   });
 
   it('names the tools of a bot', () => {

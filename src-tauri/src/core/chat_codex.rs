@@ -15,6 +15,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::Value;
 
 use super::chat::{BotModel, BotRunner, BotStep, BotTurn, LiveTurn, Reply, TurnError, TurnHost};
+use super::chat_context;
 use super::chat_models;
 use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS};
 use super::profile::AgentKind;
@@ -262,6 +263,7 @@ fn outcome(stream: Stream, stderr: &str, account: &str) -> Result<Reply, TurnErr
         return Ok(Reply {
             text: text.to_string(),
             session_id: stream.thread,
+            context: None,
         });
     }
     if stderr.contains("no rollout found") {
@@ -315,7 +317,11 @@ impl BotRunner for CodexBotRunner {
         let timeout = chat_process::turn_timeout(turn);
         let (stream, stderr) =
             chat_process::talk::<Stream>(cmd, turn, &prompt, false, timeout, cancel, host)?;
-        outcome(stream, &stderr, &turn.profile.name)
+        let mut reply = outcome(stream, &stderr, &turn.profile.name)?;
+        // What it prints is the sum of all its calls, not what it remembers.
+        let session = reply.session_id.as_ref().unwrap_or(&turn.session_id);
+        reply.context = chat_context::of_session(&turn.profile, session);
+        Ok(reply)
     }
 }
 
@@ -345,6 +351,7 @@ mod tests {
             edit: false,
             run: false,
             search: false,
+            auto_run: false,
             pictures: Vec::new(),
             model: None,
             effort: None,
@@ -407,7 +414,8 @@ mod tests {
             outcome(s, "a warning", "codex"),
             Ok(Reply {
                 text: "Done.".into(),
-                session_id: Some("t1".into())
+                session_id: Some("t1".into()),
+                context: None,
             })
         );
     }

@@ -144,7 +144,7 @@
   --color-dim: var(--dim);
   --color-accent: var(--accent);
   --color-link: var(--link);
-  --font-ui: 'Segoe UI', system-ui, -apple-system, 'Ubuntu', sans-serif;
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Ubuntu', sans-serif;
   --font-mono:
     'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
 }
@@ -162,6 +162,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family:
+    'Segoe UI Variable Text',
     'Segoe UI',
     system-ui,
     -apple-system,
@@ -517,8 +518,12 @@ kbd {
   text-decoration: none;
 }
 .tree-empty a:hover,
-.link:hover {
+.link:hover:not(:disabled) {
   text-decoration: underline;
+}
+.link:disabled {
+  color: var(--dim);
+  cursor: default;
 }
 
 /* Account badge: coloured rounded square with the account initial. */
@@ -857,11 +862,11 @@ kbd {
   inset: 0;
   overflow: hidden;
 }
+/* Not padding: the rows and columns are counted from the size of this box, and
+   would not fit with it. */
 .term-host {
   position: absolute;
-  inset: 0;
-  padding: 4px 0 0 12px;
-  box-sizing: border-box;
+  inset: 8px 4px 6px 14px;
 }
 .term-host .xterm {
   height: 100%;

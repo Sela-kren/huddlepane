@@ -35,6 +35,7 @@ const turn = (botId: string, patch: Partial<LiveTurn> = {}): LiveTurn => ({
   images: [],
   startedAt: 1,
   waiting: null,
+  context: null,
   writing: false,
   seq: 1,
   ...patch,

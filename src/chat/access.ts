@@ -14,11 +14,17 @@ export function runnersIn<T extends Editor>(cwd: string | null, bots: readonly T
 }
 
 /** What a bot may do, a line for each. */
-export function abilities(bot: Pick<Bot, 'canEdit' | 'canRun' | 'canSearch' | 'tools'>): string[] {
+export function abilities(
+  bot: Pick<Bot, 'canEdit' | 'canRun' | 'canSearch' | 'autoRun' | 'tools'>,
+): string[] {
   const names = toolNames(bot);
   return [
     bot.canEdit ? 'Can change files' : '',
-    bot.canRun ? 'Can run commands, asks you first' : '',
+    bot.canRun
+      ? bot.autoRun
+        ? 'Auto command: runs commands without asking'
+        : 'Can run commands, asks you first'
+      : '',
     bot.canSearch ? 'Can search the web' : '',
     names ? `Can use ${names}` : '',
   ].filter(Boolean);

@@ -243,6 +243,7 @@ fn env_check_shape() {
         "platform",
         "defaultShell",
         "homeDir",
+        "windowsBuild",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");
     }

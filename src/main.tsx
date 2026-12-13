@@ -8,6 +8,7 @@ import './chat/pictures.css';
 import './chat/team.css';
 import './chat/ask.css';
 import './chat/tasks.css';
+import './chat/work.css';
 import './search.css';
 import './themes/themes.css';
 

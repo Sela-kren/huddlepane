@@ -197,6 +197,7 @@ export function BotDialog({
   const [canEdit, setCanEdit] = useState(from?.canEdit ?? false);
   const [canRun, setCanRun] = useState(from?.canRun ?? false);
   const [canSearch, setCanSearch] = useState(from?.canSearch ?? false);
+  const [autoRun, setAutoRun] = useState(from?.autoRun ?? false);
   const [tools, setTools] = useState<string[]>(from?.tools ?? []);
   const [model, setModel] = useState(from?.model ?? '');
   const [effort, setEffort] = useState(from?.effort ?? '');
@@ -208,6 +209,7 @@ export function BotDialog({
   const problem = nameProblem(trimmed, bots, bot?.id);
   const agent = accounts.find((p) => p.name === profile)?.agent.type;
   const mayEdit = canEditFiles(agent);
+  const mayAuto = agent === 'claude' && ((canRun && mayEdit) || canSearch);
   const accountGone = profile !== '' && !accounts.some((p) => p.name === profile);
   const canSave = trimmed !== '' && !problem && profile !== '' && !accountGone && !busy;
 
@@ -245,6 +247,7 @@ export function BotDialog({
         canEdit: canEdit && mayEdit,
         canRun: canRun && mayEdit,
         canSearch,
+        autoRun: autoRun && mayAuto,
         tools,
         model,
         effort,
@@ -436,6 +439,18 @@ export function BotDialog({
         }
         checked={canSearch}
         onChange={setCanSearch}
+      />
+      <Permission
+        id="bot-auto"
+        label="Auto command"
+        hint={
+          agent === 'codex'
+            ? 'Codex bots cannot run commands in a chat, so this is off for them.'
+            : 'Runs its commands and opens web pages without asking you, so it can keep working while you are away. It could delete or change files or install things on its own: turn this on only for bots and projects you trust, and keep your work in git so you can undo.'
+        }
+        checked={autoRun && mayAuto}
+        disabled={!mayAuto}
+        onChange={setAutoRun}
       />
 
       <BotTools had={bot?.tools ?? []} picked={tools} onChange={setTools} />

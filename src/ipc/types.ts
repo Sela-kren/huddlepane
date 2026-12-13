@@ -79,6 +79,8 @@ export interface EnvInfo {
   defaultShell: string;
   /** The user's home folder; a new shell opens here when no session is active. */
   homeDir: string;
+  /** The build of Windows, such as 26100. `null` on other systems. */
+  windowsBuild: number | null;
 }
 
 export interface GitInfo {
@@ -239,6 +241,8 @@ export interface Bot {
   canRun: boolean;
   /** May search the web. Asks before it opens a page. */
   canSearch: boolean;
+  /** Auto command: runs commands and opens pages without asking. Absent: asks. */
+  autoRun?: boolean;
   /** Ids of the MCP servers and skills it may use. Some may be gone by now. */
   tools: string[];
   /** The model it runs on, such as `opus`. Absent: the account's default. */
@@ -323,6 +327,15 @@ export interface ChatDetail extends ChatSummary {
   messages: ChatMessage[];
   /** Work that was split up, in a group. */
   tasks: ChatTask[];
+  /** By bot id. A bot whose memory is empty, or not counted yet, is not in it. */
+  contexts: Record<string, BotContext>;
+}
+
+/** How full the memory of a bot is, in tokens. All of it goes along with every reply. */
+export interface BotContext {
+  used: number;
+  /** The most that fits. `null` until the agent said so. */
+  window: number | null;
 }
 
 /** A bot asks before it does something. */
@@ -372,6 +385,7 @@ export interface SaveBotArgs {
   canEdit: boolean;
   canRun: boolean;
   canSearch: boolean;
+  autoRun?: boolean;
   tools: string[];
   /** Empty or absent: the account's default. */
   model?: string;
@@ -419,6 +433,8 @@ export interface ChatLiveEvent {
   startedAt: number;
   /** It may go on once this other bot has finished in that program. */
   waiting: { tool: string; botId: string } | null;
+  /** How full its memory is, once the agent said so. */
+  context: BotContext | null;
 }
 
 /** A desktop notification was clicked. `target` is the tab id given to `notify_show`. */

@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A shorter task list: finished tasks fold into one line ("20 done · 3 waiting for your OK") that opens on a click, and long tasks show three lines until you click them.
+- Above the message box each bot at work has its own line, like in Claude Code: what it does right now, how long it has been at it and how full its memory is. A click shows its message, and each can be stopped there.
+- Bots show how full their memory is, such as 132k/400k. All of it goes along with every reply, so a full one uses more of your limit.
+- A menu for each bot in the Team panel, behind the settings button: compact or clear its memory, change its model or effort, its role, permissions and tools, open it in Claude Code or Codex, or stop it. Compact, clear, model and effort also work while other bots are busy.
+- Auto command: a tick box in Edit Bot that lets a Claude bot run its commands and open web pages without asking, so it can keep working while you are away.
+- Clearing a whole chat also moves its pictures and the files its bots made to the trash.
+- Bots share the open Blender step by step: when a bot has made no call there for 15 seconds, the next one may go on, and calls that only look (summaries, screenshots, docs, background Blender) go between the steps of others.
 - Talk to a bot directly: each card in the Team panel has a terminal button. It opens Claude Code or Codex below the chat, with the bot's account, folder, role, model and effort, going on from a copy of what the bot remembers, so the chat is not changed. A second click shows the same terminal, and closing its tab stops it to free memory. A settings button next to it opens Edit Bot.
 - Use the logins you already have: on first start HuddlePane offers the Claude Code, Codex and Gemini CLI logins found on the computer. They are used where they are, so login, history and settings are kept and nothing is copied. Also under Accounts, Use Existing Accounts.
 - Agent chat: make bots from your Claude Code accounts and let them talk, one to one or in a group. In a group, `@Name` or `@all` picks who answers and bots can hand work to each other. Bots remember the conversation, can read the chat's project folder but not change files (unless you allow it) or run commands, and pause after 10 replies in a row. Stop and Continue at any time.
@@ -38,11 +44,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Terminals on Windows wrap their text again when a pane changes its size, instead of leaving lines cut off or broken.
+- The last line and column of a terminal could be cut off.
+- Emoji such as ✅ moved the rest of a terminal line out of place.
 - Text that was hard to read in the dark and light themes.
 - Codex and Gemini CLI installed with npm did not start on Windows.
 
 ### Changed
 
+- Text in chats is larger and easier to read, and terminals have more room between the lines and a lighter font.
+- In a narrow chat the bots at the top show as badges, so that more of them fit.
 - The app is now called HuddlePane (it was AgentDeck). The `agentdeck` program, the `~/.agentdeck` data folder and the bundle identifier keep their names, so accounts stay logged in.
 
 ## [0.1.0] - 2026-12-11

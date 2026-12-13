@@ -18,14 +18,16 @@
 //! Files: `~/.agentdeck/chats/bots.json` and `~/.agentdeck/chats/<id>.json`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::EventSink;
+use super::chat_context::{self, BotContext};
 use super::chat_models;
 pub use super::chat_models::BotModel;
 use super::chat_pictures::{self, Pictures};
@@ -82,6 +84,10 @@ pub struct Bot {
     /// May search the web.
     #[serde(default)]
     pub can_search: bool,
+    /// Runs its commands and opens pages without asking the user, who may be
+    /// away. Only with `can_run` or `can_search`.
+    #[serde(default)]
+    pub auto_run: bool,
     /// Ids of the MCP servers and skills it may use.
     #[serde(default)]
     pub tools: Vec<String>,
@@ -99,6 +105,8 @@ pub struct BotRights {
     pub edit: bool,
     pub run: bool,
     pub search: bool,
+    /// Do it without asking the user first.
+    pub auto_run: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +182,10 @@ pub struct LiveTurn {
     pub steps: Vec<BotStep>,
     /// Names of pictures, see [`ChatMessage::images`].
     pub images: Vec<String>,
+    /// `(call id, tool)` of the tool calls that have not returned yet.
+    pub running: Vec<(String, String)>,
+    /// How full the conversation is, once the agent said so.
+    pub context: Option<BotContext>,
 }
 
 /// The outcome of a turn that worked.
@@ -185,6 +197,7 @@ struct Answer {
     /// It has to show a picture before a task is done.
     must_show: bool,
     ms: u64,
+    context: Option<BotContext>,
 }
 
 /// Payload of `chat-live`. Every event carries all of it, so one may be missed.
@@ -200,6 +213,7 @@ pub struct ChatLiveEvent {
     pub started_at: i64,
     /// The bot waits for another one.
     pub waiting: Option<Waiting>,
+    pub context: Option<BotContext>,
 }
 
 /// A bot waits until another one is done in a program they share.
@@ -278,6 +292,9 @@ struct Member {
     /// The bot's own summary of what came before, for its next conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
+    /// How full that conversation is, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<BotContext>,
 }
 
 impl Member {
@@ -287,6 +304,7 @@ impl Member {
             session_id: None,
             seen: 0,
             summary: None,
+            context: None,
         }
     }
 
@@ -295,6 +313,7 @@ impl Member {
         self.session_id = None;
         self.seen = 0;
         self.summary = None;
+        self.context = None;
     }
 }
 
@@ -379,6 +398,9 @@ pub struct ChatDetail {
     pub summary: ChatSummary,
     pub messages: Vec<ChatMessage>,
     pub tasks: Vec<Task>,
+    /// How full the conversations of the bots are, by bot id. Without those
+    /// that have none yet.
+    pub contexts: BTreeMap<String, BotContext>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -418,6 +440,8 @@ pub struct BotTurn {
     pub run: bool,
     /// The bot may search the web, and ask to open pages.
     pub search: bool,
+    /// It does what it would ask for without asking.
+    pub auto_run: bool,
     /// What the user allowed the bot to use besides files.
     pub tools: BotTools,
     /// Where its MCP servers can put files for it to open, such as renders.
@@ -440,6 +464,8 @@ pub struct Reply {
     /// The agent conversation, when the agent picks the id itself instead of
     /// using [`BotTurn::session_id`].
     pub session_id: Option<String>,
+    /// How full the conversation is now.
+    pub context: Option<BotContext>,
 }
 
 impl From<String> for Reply {
@@ -447,6 +473,7 @@ impl From<String> for Reply {
         Self {
             text,
             session_id: None,
+            context: None,
         }
     }
 }
@@ -739,7 +766,17 @@ fn system_prompt(
     } else {
         s.push_str("- This chat has no project folder, and you cannot change files.\n");
     }
-    if *agent == AgentKind::Claude {
+    if *agent == AgentKind::Claude && runs && bot.auto_run {
+        s.push_str(
+            "- You can run commands in the project folder. They run at once, without asking the \
+             User, who may be away and cannot stop you, so be careful: run only what the task \
+             needs, stay in the project folder, never delete or overwrite what you did not make, \
+             never install software or change settings of this computer, and never push, publish \
+             or send anything. When you are not sure a command is safe, do not run it; say what \
+             you would run and why. Say in your message what you ran. Leave nothing running in \
+             the background.\n",
+        );
+    } else if *agent == AgentKind::Claude {
         s.push_str(if runs {
             "- You can run commands in the project folder. Commands that only look around there \
              run at once. For any other the User sees the command and picks Allow or Deny, so \
@@ -773,7 +810,12 @@ fn system_prompt(
         s.push_str(
             "- Python you run in Blender (execute_blender_code) runs in the Blender the User has \
              open, which freezes until it is done. Use it only for quick steps that take seconds. \
-             Never sleep, wait or poll in it, and never start other programs from it.\n",
+             Never sleep, wait or poll in it, and never start other programs from it.\n\
+             - Other bots may use the same Blender between your steps. In each code you run \
+             there, set the mode, the active object and the selection yourself instead of \
+             trusting an earlier step, and change only the objects of your own task. Never use \
+             undo, and never open, reload or revert a file in it: that would throw away the work \
+             of the others.\n",
         );
         if tools.servers.iter().any(McpServer::is_huddle) {
             s.push_str(
@@ -1005,6 +1047,19 @@ impl ChatRec {
         !self.running.is_empty()
     }
 
+    /// An error when the bot is in the middle of a turn, or any bot when it is
+    /// about all of them.
+    fn free(&self, bot_id: Option<&str>) -> AppResult<()> {
+        match bot_id {
+            None if self.working() => Err(busy(&self.file.name)),
+            Some(bot) if self.running.iter().any(|r| r.bot_id == bot) => Err(AppError::new(
+                ErrorCode::ChatBusy,
+                "This bot is working. Wait until it is done, or stop it first.",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn state(&self) -> ChatState {
         if self.working() {
             ChatState::Working
@@ -1111,6 +1166,12 @@ impl ChatRec {
             summary: self.summary(),
             messages: self.file.messages.clone(),
             tasks: self.file.tasks.clone(),
+            contexts: self
+                .file
+                .members
+                .iter()
+                .filter_map(|m| Some((m.bot_id.clone(), m.context?)))
+                .collect(),
         }
     }
 }
@@ -1149,16 +1210,25 @@ impl State {
     }
 }
 
-/// Who uses which MCP server. Programs like Blender have one scene and one
-/// selection, so bots that share one take turns: the first to use it keeps it
-/// until its turn ends.
+/// Who uses which MCP server. Programs like Blender run one call at a time,
+/// so bots that share one take turns: the first to use it keeps it while it
+/// works there. Once its calls have returned and it has not made another for
+/// [`HANDOVER`], the next bot may take it, so that bots on separate work go
+/// on side by side. A bot whose calls are not seen (Codex) keeps it until its
+/// turn ends.
 #[derive(Default)]
 struct Desks {
     /// Server name to `(chat, bot)`.
     held: HashMap<String, (String, String)>,
     /// The server a bot waits for.
     waits: HashMap<(String, String), String>,
+    /// Server name to since when its holder has had no call running there:
+    /// `None` while one runs. Absent until a call of the holder was seen.
+    idle: HashMap<String, Option<Instant>>,
 }
+
+/// How long a bot keeps a program after its last call there returned.
+const HANDOVER: Duration = Duration::from_secs(15);
 
 enum Claim {
     Got,
@@ -1169,16 +1239,42 @@ enum Claim {
 }
 
 impl Desks {
-    fn claim(&mut self, chat: &str, bot: &str, server: &str) -> Claim {
+    /// A call to `server`. One that only `looks` changes nothing there, so it
+    /// may go between the calls of the bot that holds it.
+    fn claim(&mut self, chat: &str, bot: &str, server: &str, looks: bool) -> Claim {
         let me = (chat.to_string(), bot.to_string());
         let holder = match self.held.get(server) {
             Some(holder) if *holder != me => holder.clone(),
-            _ => {
+            Some(_) => {
+                if let Some(idle) = self.idle.get_mut(server) {
+                    *idle = None;
+                }
                 self.waits.remove(&me);
-                self.held.insert(server.to_string(), me);
+                return Claim::Got;
+            }
+            None => {
+                self.waits.remove(&me);
+                if !looks {
+                    self.held.insert(server.to_string(), me);
+                    self.idle.remove(server);
+                }
                 return Claim::Got;
             }
         };
+        let idle = self
+            .idle
+            .get(server)
+            .copied()
+            .flatten()
+            .map(|t| t.elapsed());
+        if idle.is_some_and(|t| looks || t >= HANDOVER) {
+            self.waits.remove(&me);
+            if !looks {
+                self.held.insert(server.to_string(), me);
+                self.idle.remove(server);
+            }
+            return Claim::Got;
+        }
         self.waits.insert(me.clone(), server.to_string());
         let mut next = Some(&holder);
         for _ in 0..=self.waits.len() {
@@ -1193,9 +1289,32 @@ impl Desks {
         Claim::Wait(holder.1)
     }
 
+    /// The calls of a bot that have not returned yet, as `mcp__server__tool`.
+    fn note(&mut self, chat: &str, bot: &str, running: &[(String, String)]) {
+        let me = (chat.to_string(), bot.to_string());
+        for (server, holder) in &self.held {
+            if *holder != me {
+                continue;
+            }
+            let prefix = format!("mcp__{server}__");
+            if running.iter().any(|(_, tool)| tool.starts_with(&prefix)) {
+                self.idle.insert(server.clone(), None);
+            } else if let Some(idle @ None) = self.idle.get_mut(server) {
+                *idle = Some(Instant::now());
+            }
+        }
+    }
+
     fn release(&mut self, chat: &str, bot: &str) {
         let me = (chat.to_string(), bot.to_string());
-        self.held.retain(|_, holder| *holder != me);
+        let idle = &mut self.idle;
+        self.held.retain(|server, holder| {
+            let mine = *holder == me;
+            if mine {
+                idle.remove(server);
+            }
+            !mine
+        });
         self.waits.remove(&me);
     }
 }
@@ -1257,7 +1376,7 @@ impl ChatService {
             }
         }
         chats.sort_by(|a, b| a.file.created_at.cmp(&b.file.created_at));
-        Self {
+        let service = Self {
             inner: Arc::new(Inner {
                 paths,
                 profiles,
@@ -1267,7 +1386,50 @@ impl ChatService {
                 state: Mutex::new(State { bots, chats }),
                 desks: Mutex::default(),
             }),
+        };
+        service.count_contexts();
+        service
+    }
+
+    /// Find out how full the conversations are that have no count yet, in the
+    /// background: their files can be large.
+    fn count_contexts(&self) {
+        let st = self.lock();
+        let mut unknown = Vec::new();
+        for rec in &st.chats {
+            for m in rec.file.members.iter().filter(|m| m.context.is_none()) {
+                if let Some(session) = &m.session_id
+                    && let Some(bot) = st.bot(&m.bot_id)
+                    && let Ok(profile) = self.inner.profiles.get(&bot.profile)
+                {
+                    unknown.push((rec.file.id.clone(), profile, session.clone()));
+                }
+            }
         }
+        drop(st);
+        if unknown.is_empty() {
+            return;
+        }
+        let this = self.clone();
+        std::thread::spawn(move || {
+            for (id, profile, session) in unknown {
+                let Some(found) = chat_context::of_session(&profile, &session) else {
+                    continue;
+                };
+                let mut st = this.lock();
+                let Ok(rec) = st.chat(&id) else { continue };
+                // It may have gone on in the meantime.
+                let same = |m: &&mut Member| {
+                    m.context.is_none() && m.session_id.as_deref() == Some(&session)
+                };
+                let Some(m) = rec.file.members.iter_mut().find(same) else {
+                    continue;
+                };
+                m.context = Some(found);
+                drop(st);
+                this.changed(Some(&id));
+            }
+        });
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -1361,6 +1523,7 @@ impl ChatService {
             can_edit: rights.edit && claude,
             can_run: rights.run && claude,
             can_search: rights.search,
+            auto_run: rights.auto_run && claude && (rights.run || rights.search),
             tools: tools.to_vec(),
             model: brain.model.clone(),
             effort: brain.for_agent(&account.agent).effort,
@@ -1387,7 +1550,7 @@ impl ChatService {
             let running = st
                 .chats
                 .iter()
-                .find(|c| c.working() && c.file.has_bot(&bot.id));
+                .find(|c| !same_talk && c.working() && c.file.has_bot(&bot.id));
             if let Some(c) = running {
                 return Err(busy(&c.file.name));
             }
@@ -1580,20 +1743,30 @@ impl ChatService {
             let trash = self.inner.paths.trash_dir();
             std::fs::create_dir_all(&trash)?;
             std::fs::rename(&path, trash.join(format!("chat-{id}-{stamp}.json")))?;
-            let images = self.inner.paths.chat_images_dir(id);
-            if images.is_dir() {
-                // A picture can be in use; that must not keep the chat.
-                let _ = std::fs::rename(&images, trash.join(format!("chat-{id}-{stamp}-images")));
-            }
-            let room = self.inner.paths.chat_room_dir(id);
-            if room.is_dir() {
-                let _ = std::fs::rename(&room, trash.join(format!("chat-{id}-{stamp}-files")));
-            }
+            self.trash_files(id, &stamp.to_string());
         }
         st.chats.retain(|c| c.file.id != id);
         drop(st);
         self.changed(Some(id));
         Ok(())
+    }
+
+    /// Move the pictures of chat `id` and the files its bots made to the
+    /// trash, which is emptied later.
+    fn trash_files(&self, id: &str, stamp: &str) {
+        let trash = self.inner.paths.trash_dir();
+        if std::fs::create_dir_all(&trash).is_err() {
+            return;
+        }
+        // A picture can be in use; that must not keep the chat.
+        let images = self.inner.paths.chat_images_dir(id);
+        if images.is_dir() {
+            let _ = std::fs::rename(&images, trash.join(format!("chat-{id}-{stamp}-images")));
+        }
+        let room = self.inner.paths.chat_room_dir(id);
+        if room.is_dir() {
+            let _ = std::fs::rename(&room, trash.join(format!("chat-{id}-{stamp}-files")));
+        }
     }
 
     /// What a terminal needs to let the user talk to `bot_id` directly: its
@@ -1800,16 +1973,14 @@ impl ChatService {
     }
 
     /// Let a chat start over: its history moves to the trash and the bots
-    /// forget it. With `bot_id`, only that bot forgets.
+    /// forget it. With `bot_id`, only that bot forgets, also while others work.
     pub fn chat_clear(&self, id: &str, bot_id: Option<&str>) -> AppResult<ChatDetail> {
         let mut st = self.lock();
         let name = bot_id
             .map(|b| st.bot(b).map(|b| b.name.clone()).ok_or_else(bot_not_found))
             .transpose()?;
         let rec = st.chat(id)?;
-        if rec.working() {
-            return Err(busy(&rec.file.name));
-        }
+        rec.free(bot_id)?;
         let mut file = rec.file.clone();
         match (bot_id, name) {
             (Some(bot), Some(name)) => {
@@ -1826,6 +1997,8 @@ impl ChatService {
                     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
                     let trash = self.inner.paths.trash_dir();
                     fsutil::write_json(&trash.join(format!("chat-{id}-{stamp}.json")), &file)?;
+                    // Nothing shows them any more.
+                    self.trash_files(id, &stamp.to_string());
                 }
                 file.messages.clear();
                 file.tasks.clear();
@@ -1833,8 +2006,12 @@ impl ChatService {
                 file.members.iter_mut().for_each(Member::reset);
             }
         }
-        self.save_chat(&file)?;
-        rec.file = file;
+        let before = std::mem::replace(&mut rec.file, file);
+        // Others may be working: they stay due.
+        if let Err(err) = self.save_chat(&rec.to_save()) {
+            rec.file = before;
+            return Err(err);
+        }
         rec.auto_replies = 0;
         let detail = rec.detail();
         drop(st);
@@ -1843,13 +2020,12 @@ impl ChatService {
     }
 
     /// Replace what the bots (or one of them) remember of the chat by a
-    /// summary they write, so that later turns cost less.
+    /// summary they write, so that later turns cost less. One bot can do it
+    /// while others work.
     pub fn chat_compact(&self, id: &str, bot_id: Option<&str>) -> AppResult<ChatDetail> {
         let mut st = self.lock();
         let rec = st.chat(id)?;
-        if rec.working() {
-            return Err(busy(&rec.file.name));
-        }
+        rec.free(bot_id)?;
         let file = rec.file.clone();
         let mut turns = Vec::new();
         for m in &file.members {
@@ -1863,6 +2039,7 @@ impl ChatService {
                     edit: false,
                     run: false,
                     search: false,
+                    auto_run: false,
                     pictures: Vec::new(),
                     tools: BotTools::default(),
                     room: None,
@@ -1919,6 +2096,7 @@ impl ChatService {
         let note = match (result, member) {
             (Ok(reply), Some(m)) => {
                 m.session_id = None;
+                m.context = None;
                 m.summary = Some(strip_end(&reply.text).0.chars().take(20_000).collect());
                 let text = format!("{} now remembers this chat as a short summary.", bot.name);
                 Some(message(MessageKind::Notice, None, text))
@@ -2141,6 +2319,7 @@ impl ChatService {
                 images: pictures.names,
                 must_show: turn.room.is_some(),
                 ms: u64::try_from(clock.elapsed().as_millis()).unwrap_or_default(),
+                context: reply.context,
             })
         });
         self.desks().release(id, &bot.id);
@@ -2164,7 +2343,7 @@ impl ChatService {
             return Ok(());
         }
         for server in turn.tools.servers.iter().filter(|s| s.is_program()) {
-            while host.claim(&server.name) == Some(false) {
+            while host.claim(&server.name, false) == Some(false) {
                 if cancel.load(Ordering::SeqCst) {
                     return Err(TurnError::Cancelled);
                 }
@@ -2268,6 +2447,7 @@ impl ChatService {
             edit,
             run: file.may_run(bot) && claude,
             search: bot.can_search,
+            auto_run: bot.auto_run,
             tools,
             room,
             images,
@@ -2331,6 +2511,7 @@ impl ChatService {
                     m.session_id = Some(answer.session);
                     m.seen = seen;
                     m.summary = None;
+                    m.context = answer.context;
                 }
                 // The user wrote while this bot was ending: that needs an answer.
                 let unread = &rec.file.messages[seen.min(rec.file.messages.len())..];
@@ -2428,6 +2609,7 @@ impl<'a> ChatHost<'a> {
             images: now.images.clone(),
             started_at: self.started_at,
             waiting: self.waiting.borrow().clone(),
+            context: now.context,
         });
     }
 
@@ -2438,8 +2620,11 @@ impl<'a> ChatHost<'a> {
     }
 
     /// Whether the bot may use this server now. `None` means never.
-    fn claim(&self, server: &str) -> Option<bool> {
-        let claim = self.svc.desks().claim(self.chat, &self.bot.id, server);
+    fn claim(&self, server: &str, looks: bool) -> Option<bool> {
+        let claim = self
+            .svc
+            .desks()
+            .claim(self.chat, &self.bot.id, server, looks);
         match claim {
             Claim::Got => {
                 self.wait_for(None);
@@ -2504,6 +2689,12 @@ impl<'a> ChatHost<'a> {
     }
 }
 
+/// A Blender tool that changes nothing in the open Blender: it reads it, or
+/// works in a Blender of its own.
+fn only_looks(tool: &str) -> bool {
+    tool.starts_with("get_") || tool.starts_with("search_") || tool.ends_with("_for_cli")
+}
+
 /// `example.com` of `https://me@example.com/x`.
 fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
@@ -2513,6 +2704,7 @@ fn host_of(url: &str) -> &str {
 
 impl TurnHost for ChatHost<'_> {
     fn live(&self, now: &LiveTurn) {
+        self.svc.desks().note(self.chat, &self.bot.id, &now.running);
         self.last.replace(now.clone());
         self.report();
     }
@@ -2535,7 +2727,9 @@ impl TurnHost for ChatHost<'_> {
                 if !server.is_program() {
                     return Some(Verdict::Allow);
                 }
-                return match self.claim(&server.name) {
+                let name = &tool[server.name.len() + 7..];
+                let looks = server.is_blender() && only_looks(name);
+                return match self.claim(&server.name, looks) {
                     Some(true) => Some(Verdict::Allow),
                     Some(false) => None,
                     None => Some(Verdict::Deny(format!(
@@ -2548,6 +2742,9 @@ impl TurnHost for ChatHost<'_> {
         };
         if what.is_empty() {
             return Some(Verdict::Deny("There is nothing to run or open.".into()));
+        }
+        if turn.auto_run {
+            return Some(Verdict::Allow);
         }
         self.ask_user(&ask.id, kind, what, text("description"))
     }

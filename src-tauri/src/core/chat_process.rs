@@ -368,6 +368,7 @@ mod tests {
             edit: false,
             run: false,
             search: false,
+            auto_run: false,
             pictures: Vec::new(),
             model: None,
             effort: None,

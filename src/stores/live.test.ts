@@ -12,6 +12,7 @@ const event = (id: string, botId: string, patch: Partial<ChatLiveEvent> = {}): C
   images: [],
   startedAt: 100,
   waiting: null,
+  context: null,
   ...patch,
 });
 const step = { tool: 'Read', target: 'a.ts', failed: false };
@@ -75,6 +76,7 @@ describe('live turns in the store', () => {
     queuedBotIds: [],
     asks: [],
     tasks: [],
+    contexts: {},
     lastMessage: null,
     replyCount: 0,
     createdAt: '',

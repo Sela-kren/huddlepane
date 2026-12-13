@@ -9,13 +9,14 @@
  */
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type IWindowsPty } from '@xterm/xterm';
 import { create } from 'zustand';
 
 import { onPtyExit, openUrl, ptyAttach, toAppError, type PtyAttachment } from '../ipc/api';
-import type { Settings } from '../ipc/types';
+import type { EnvInfo, Settings } from '../ipc/types';
 import { registry as actions } from '../palette/registry';
 import { isMacPlatform } from '../palette/keys';
 import { minimumContrast, SEARCH_COLORS, TERMINAL_THEMES } from './theme';
@@ -51,7 +52,7 @@ export interface TerminalHooks {
   /** Current status of a session (to avoid attaching to stopped ones). */
   isStopped: (sessionId: string) => boolean;
   settings: () => Settings;
-  platform: () => string | null;
+  env: () => Pick<EnvInfo, 'platform' | 'windowsBuild'> | null;
   onError: (message: string) => void;
   /** Right-click inside a terminal. */
   onContextMenu: (sessionId: string, x: number, y: number) => void;
@@ -66,6 +67,20 @@ const RESIZE_DEBOUNCE_MS = 80;
  * reporting, bracketed paste, hidden cursor.
  */
 const RESET_MODES = '\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h';
+
+/**
+ * With the build xterm.js knows whether Windows wraps long lines again after a
+ * resize. Without it lines stay as wide as the pane was when they were printed.
+ */
+function windowsPty(env: ReturnType<TerminalHooks['env']>): IWindowsPty | undefined {
+  if (env?.platform !== 'windows') return undefined;
+  return { backend: 'conpty', buildNumber: env.windowsBuild ?? undefined };
+}
+
+/** Cascadia is heavy at small sizes. Other fonts may have no weight between light and normal. */
+function textWeight(fontFamily: string): number {
+  return /^["']?Cascadia/i.test(fontFamily) ? 350 : 400;
+}
 
 class TermEntry {
   readonly term: Terminal;
@@ -91,13 +106,16 @@ class TermEntry {
     private readonly hooks: TerminalHooks,
   ) {
     const s = hooks.settings();
-    const windows = hooks.platform() === 'windows';
+    const pty = windowsPty(hooks.env());
     this.term = new Terminal({
       fontFamily: s.fontFamily,
       fontSize: s.fontSize,
       scrollback: s.scrollback,
       theme: TERMINAL_THEMES[s.theme],
-      lineHeight: 1,
+      // Room between the lines, as in Claude's own apps. Boxes and blocks still join.
+      lineHeight: 1.15,
+      fontWeight: textWeight(s.fontFamily),
+      fontWeightBold: 600,
       cursorBlink: true,
       cursorStyle: 'block',
       cursorInactiveStyle: 'outline',
@@ -107,13 +125,18 @@ class TermEntry {
       macOptionIsMeta: false,
       rightClickSelectsWord: false,
       scrollOnUserInput: true,
-      ...(windows ? { windowsPty: { backend: 'conpty' as const } } : {}),
+      // Symbols that another font draws wider than a cell, such as ✻ and ⏺.
+      rescaleOverlappingGlyphs: true,
+      ...(pty ? { windowsPty: pty } : {}),
     });
     this.element = document.createElement('div');
     this.element.className = 'term-host';
     this.element.dataset.sessionId = sessionId;
     this.term.loadAddon(this.fit);
     this.term.loadAddon(this.search);
+    // Emoji take two cells, as agents and the Windows console count them.
+    this.term.loadAddon(new Unicode11Addon());
+    this.term.unicode.activeVersion = '11';
     this.term.loadAddon(
       new WebLinksAddon((event, uri) => {
         event.preventDefault();
@@ -402,12 +425,20 @@ class TermEntry {
 
   applySettings(s: Settings): void {
     const o = this.term.options;
-    if (o.fontFamily !== s.fontFamily) o.fontFamily = s.fontFamily;
+    if (o.fontFamily !== s.fontFamily) {
+      o.fontFamily = s.fontFamily;
+      o.fontWeight = textWeight(s.fontFamily);
+    }
     if (o.fontSize !== s.fontSize) o.fontSize = s.fontSize;
     if (o.scrollback !== s.scrollback) o.scrollback = s.scrollback;
     o.theme = TERMINAL_THEMES[s.theme];
     o.minimumContrastRatio = minimumContrast(s.theme);
     this.scheduleFit();
+  }
+
+  applyEnv(): void {
+    const pty = windowsPty(this.hooks.env());
+    if (pty) this.term.options.windowsPty = pty;
   }
 
   dispose(): void {
@@ -509,6 +540,11 @@ class TerminalRegistry {
 
   applySettings(s: Settings): void {
     for (const e of this.entries.values()) e.applySettings(s);
+  }
+
+  /** The computer is known now: terminals of the last run are there before. */
+  applyEnv(): void {
+    for (const e of this.entries.values()) e.applyEnv();
   }
 
   refitAll(): void {

@@ -165,7 +165,7 @@ export async function compactChat(id: string, botId?: string): Promise<boolean> 
   }
 }
 
-async function clearChat(id: string, botId?: string): Promise<boolean> {
+export async function clearChat(id: string, botId?: string): Promise<boolean> {
   try {
     const store = useChatsStore.getState();
     store.applyDetail(await chatClear(id, botId));
@@ -186,7 +186,7 @@ export function confirmClearChat(id: string): void {
     title: 'Clear Chat',
     message: `Clear chat "${chat.name}"?`,
     detail:
-      "The bots forget everything said here. The messages are moved to the trash folder in HuddlePane's data.",
+      "The bots forget everything said here. The messages, tasks, pictures and the files the bots made for this chat are moved to HuddlePane's trash, which is emptied after 30 days. Your project folder is not touched.",
     confirmLabel: 'Clear',
     danger: true,
     onConfirm: async () => {

@@ -1,0 +1,197 @@
+/* Above the message box: what each bot at work is doing. */
+.work {
+  /* Scrolls in a short pane, so that some of the conversation stays. */
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 32px;
+  padding: 6px 20px 0;
+}
+.work > ul {
+  max-height: 160px;
+  padding: 0;
+  list-style: none;
+}
+.work-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  border-radius: 6px;
+}
+.work-line:hover {
+  background: var(--hover);
+}
+.work-show {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 12px;
+  border-radius: 6px;
+  text-align: left;
+  white-space: nowrap;
+}
+.work-show > b {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.work-show > .doing {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-line.held .doing,
+.work-line.asking .doing,
+.work-line .codicon {
+  color: var(--waiting);
+}
+.work-show > .codicon[class*='codicon-'] {
+  flex: none;
+  width: 16px;
+  font-size: 14px;
+  text-align: center;
+}
+.work-facts {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.work-facts > * + *::before {
+  content: '·';
+  margin-right: 6px;
+}
+.work-stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 22px;
+  margin-right: 4px;
+  border-radius: 5px;
+  opacity: 0;
+}
+.work-line:hover .work-stop,
+.work-stop:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .work-stop {
+    opacity: 1;
+  }
+}
+.work-stop:hover {
+  background: var(--toolbar-hover);
+}
+.work-line .work-stop .codicon[class*='codicon-'] {
+  font-size: 14px;
+  color: var(--fg);
+}
+.work-next {
+  overflow: hidden;
+  height: 22px;
+  padding: 0 8px 0 36px;
+  font-size: 12px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+/* The star of Claude Code, in the colour of the bot. */
+.work-star {
+  flex: none;
+  width: 16px;
+  font-size: 15px;
+  line-height: 1;
+  text-align: center;
+}
+.work-star::before {
+  content: '✻';
+  animation: work-star 1.2s linear infinite;
+}
+@keyframes work-star {
+  0%,
+  100% {
+    content: '·';
+  }
+  12% {
+    content: '✢';
+  }
+  25% {
+    content: '✳';
+  }
+  37% {
+    content: '✶';
+  }
+  50% {
+    content: '✻';
+  }
+  62% {
+    content: '✽';
+  }
+  75% {
+    content: '✻';
+  }
+  87% {
+    content: '✶';
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-star::before {
+    animation: none;
+  }
+}
+
+/* How full the memory of a bot is. */
+.ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ctx-bar {
+  width: 36px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+.ctx-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--dim);
+}
+.ctx.full {
+  color: var(--waiting);
+}
+.ctx.full .ctx-bar > i {
+  background: var(--waiting);
+}
+
+@container chat (max-width: 520px) {
+  .work {
+    padding: 4px 8px 0;
+  }
+  .work-show {
+    gap: 6px;
+    padding: 0 6px;
+  }
+}
+@container chat (max-width: 360px) {
+  .work-context {
+    display: none;
+  }
+}

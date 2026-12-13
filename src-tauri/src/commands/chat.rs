@@ -26,6 +26,7 @@ pub async fn bot_save(
     can_edit: bool,
     can_run: bool,
     can_search: bool,
+    auto_run: Option<bool>,
     tools: Vec<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -34,6 +35,7 @@ pub async fn bot_save(
         edit: can_edit,
         run: can_run,
         search: can_search,
+        auto_run: auto_run.unwrap_or(false),
     };
     blocking(&core, move |c| {
         let brain = BotModel::new(model.as_deref(), effort.as_deref())?;

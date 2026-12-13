@@ -258,6 +258,7 @@ export const botSave = (args: SaveBotArgs) =>
     canEdit: args.canEdit,
     canRun: args.canRun,
     canSearch: args.canSearch,
+    autoRun: args.autoRun ?? false,
     tools: args.tools,
     model: args.model || null,
     effort: args.effort || null,

@@ -26,7 +26,7 @@ import { toAppError } from '../ipc/api';
 import type { Bot, ChatAsk, ChatDetail } from '../ipc/types';
 import { Sash } from '../panes/Sash';
 import { useChatsStore } from '../stores/chats';
-import { writersOf } from '../stores/live';
+import { writersOf, type LiveTurn } from '../stores/live';
 import { useUiStore } from '../stores/ui';
 import { editorsIn, folderAccess, runnersIn, toolNames, usesServers } from './access';
 import { AskCard } from './AskCard';
@@ -39,6 +39,7 @@ import { PANEL_FITS, PANEL_WIDTH, panelWidth, savePanel, usePanelStore } from '.
 import { parseSlash } from './slash';
 import { waitLabel } from './team';
 import { TeamPanel } from './TeamPanel';
+import { WorkLines } from './WorkLines';
 import { brainAbout } from './brain';
 
 /** How close to the end (px) still counts as "at the bottom". */
@@ -179,7 +180,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   useEffect(() => () => clearTimeout(flashTimer.current), []);
   /** Scroll to the newest message of a bot and point it out. */
   const showBot = (botId: string) => {
-    if (!fits) closeDrawer();
+    if (!fits && drawer) closeDrawer();
     const log = logRef.current;
     const found = log?.querySelectorAll(`[data-bot="${CSS.escape(botId)}"]`);
     const el = found?.[found.length - 1];
@@ -294,6 +295,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
               </button>
             </div>
           )}
+          <WorkLines chat={chat} bots={bots} onShow={showBot} />
           <Composer
             ref={composer}
             chatId={chat.id}
@@ -358,6 +360,10 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   );
 }
 
+function hasNews(turn: LiveTurn | undefined): boolean {
+  return !!turn && (turn.text !== '' || turn.steps.length > 0 || turn.images.length > 0);
+}
+
 /** What the bots are writing. Apart, so that only this renders at every word. */
 function LiveMessages({
   chat,
@@ -371,10 +377,6 @@ function LiveMessages({
   const turns = useChatsStore((s) => s.live[chat.id]);
   const find = (id: string) => bots.find((b) => b.id === id) ?? [];
   const writers = writersOf(chat, turns).flatMap(find);
-  const next = chat.queuedBotIds
-    .flatMap(find)
-    .map((b) => b.name)
-    .join(', ');
   const asks = (botId: string) => chat.asks.filter((a) => a.botId === botId);
   const card = (a: ChatAsk) => (
     <AskCard
@@ -386,17 +388,19 @@ function LiveMessages({
   );
   return (
     <>
-      {writers.map((b, i) => (
+      {writers.map((b) => (
         <Fragment key={b.id}>
-          <LiveMessage
-            chatId={chat.id}
-            botId={b.id}
-            name={b.name}
-            turn={turns?.[b.id]}
-            names={names}
-            next={i === writers.length - 1 ? next : ''}
-            waiting={waitLabel(turns?.[b.id], bots)}
-          />
+          {/* Until there is something to see, its line above the message box says enough. */}
+          {hasNews(turns?.[b.id]) && (
+            <LiveMessage
+              chatId={chat.id}
+              botId={b.id}
+              name={b.name}
+              turn={turns?.[b.id]}
+              names={names}
+              waiting={waitLabel(turns?.[b.id], bots)}
+            />
+          )}
           {asks(b.id).map(card)}
         </Fragment>
       ))}
