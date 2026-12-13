@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 
+import { continueChat } from '../app/chatCommands';
 import { Codicon } from '../components/primitives';
 import type { BotStep, ChatMessage } from '../ipc/types';
 import type { LiveTurn } from '../stores/live';
@@ -36,6 +37,7 @@ function Steps({
         type="button"
         className="chat-steps-line"
         aria-expanded={open}
+        title={now ? stepLabel(last, true, true) : undefined}
         onClick={() => setOpen(!open)}
       >
         <Codicon name={now ? stepIcon(last) : 'checklist'} />
@@ -47,7 +49,11 @@ function Steps({
       {open && (
         <ul className="chat-steps-list">
           {steps.map((s, i) => (
-            <li key={i} className={s.failed ? 'failed' : undefined}>
+            <li
+              key={i}
+              className={s.failed ? 'failed' : undefined}
+              title={stepLabel(s, false, true)}
+            >
               <Codicon name={stepIcon(s)} />
               <span>{stepLabel(s)}</span>
             </li>
@@ -58,12 +64,32 @@ function Steps({
   );
 }
 
+/** Lets a bot that failed answer again, also while others are working. */
+export function TryAgain({ chatId, botId, name }: { chatId: string; botId: string; name: string }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn secondary try-again"
+      title={`Let ${name} answer again`}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void continueChat(chatId, botId).finally(() => setBusy(false));
+      }}
+    >
+      Try Again
+    </button>
+  );
+}
+
 export const Message = memo(function Message({
   chatId,
   message: m,
   previous,
   names,
   fresh,
+  retry = false,
   onReply,
 }: {
   chatId: string;
@@ -72,6 +98,8 @@ export const Message = memo(function Message({
   names: readonly string[];
   /** Arrived while the chat is open. */
   fresh: boolean;
+  /** An error that its bot has not got over yet. */
+  retry?: boolean;
   /** Mention the author. Left out when there is nobody else to address. */
   onReply?: (name: string) => void;
 }) {
@@ -83,6 +111,7 @@ export const Message = memo(function Message({
         <div>
           <b>{m.name} could not answer.</b> {m.text}
         </div>
+        {retry && m.botId && <TryAgain chatId={chatId} botId={m.botId} name={m.name} />}
       </div>
     );
   }

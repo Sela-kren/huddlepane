@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from './markdown';
 import { toggleMention } from './mentions';
 import { MessageText } from './MessageText';
-import { stepIcon, stepLabel, stepSummary } from './steps';
+import { shortCommand, stepIcon, stepLabel, stepSummary } from './steps';
 
 const names = ['Ann', 'Ben'];
 const html = (text: string) =>
@@ -143,6 +143,37 @@ describe('steps', () => {
         step('WebFetch', 'e'),
       ]),
     ).toBe('Ran a command, searched the web, opened 2 pages');
+  });
+
+  it('leaves out where a command runs and shortens long paths', () => {
+    const room = 'C:/Users/me/.agentdeck/chats/rooms/bf0b58a2-87cd-475a-9dce-c9cddaa169de';
+    const bot = `${room}/d94b8df1-446a-4ada-8085-62344ae48910`;
+    const short = (command: string) => shortCommand(command);
+    expect(short('npm test')).toBe('npm test');
+    expect(short(`cd "${bot}/work"; ls -la work`)).toBe('ls -la work');
+    expect(short(`cd "D:/game dev/town" && python - <<'E'\nimport json\nE`)).toBe(
+      'a Python script',
+    );
+    expect(short(`W=${bot}/work; cat a.py; python - <<'E'\nprint(1)\nE`)).toBe(
+      'cat a.py; python script',
+    );
+    expect(short(`PYTHONIOENCODING=utf-8 python -c "\nimport json`)).toBe('a Python script');
+    expect(short(`grep -E "^(STEP|DONE)" C:/Users/me/.agentdeck/jobs/ea535179/output.log`)).toBe(
+      'grep -E "^(STEP|DONE)" …/ea535179/output.log',
+    );
+    expect(short(`ls "D:/game dev/game_making/PrivateAccount/art/town/tex"`)).toBe('ls …/town/tex');
+    // Nothing is left out that does something.
+    expect(short('cd src')).toBe('cd src');
+    expect(short('A=$(git rev-parse HEAD); echo $A')).toBe('A=$(git rev-parse HEAD); echo $A');
+    expect(short('curl https://example.com/a/very/long/path/to/some/file.json')).toBe(
+      'curl https://example.com/a/very/long/path/to/some/file.json',
+    );
+    expect(short(`rm -rf ${bot}`)).toBe('rm -rf …/d94b8df1');
+
+    const read = step('Read', `${bot}\\work\\r76.png`);
+    expect(stepLabel(read)).toBe('Read …/work/r76.png');
+    expect(stepLabel(read, false, true)).toBe(`Read ${bot}\\work\\r76.png`);
+    expect(stepLabel(step('Read', `${bot}/q2.png`))).toBe('Read …/q2.png');
   });
 
   it('names MCP servers and skills', () => {

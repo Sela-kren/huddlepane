@@ -1,4 +1,4 @@
-/** Whether the team panel is shown next to a chat, and how wide. Kept for this window. */
+/** Whether the team panel is shown next to a chat, how wide, and how the bots at work show. */
 import { create } from 'zustand';
 
 /** From this width (px) of a chat on, the panel fits next to the conversation. */
@@ -11,6 +11,7 @@ const MAX_WIDTH = 520;
 const MIN_REST = 600;
 
 const KEY = 'agentdeck.chats.team';
+const FOLD_KEY = 'agentdeck.chats.workFolded';
 
 interface PanelState {
   open: boolean;
@@ -53,6 +54,26 @@ export function savePanel(patch: Partial<PanelState>): void {
   usePanelStore.setState(patch);
   try {
     localStorage.setItem(KEY, JSON.stringify(usePanelStore.getState()));
+  } catch {
+    // ignore
+  }
+}
+
+function loadFolded(): boolean {
+  try {
+    return localStorage.getItem(FOLD_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** The bots at work are one row of names, instead of a line for each. */
+export const useFoldStore = create<{ folded: boolean }>()(() => ({ folded: loadFolded() }));
+
+export function saveFolded(folded: boolean): void {
+  useFoldStore.setState({ folded });
+  try {
+    localStorage.setItem(FOLD_KEY, folded ? '1' : '0');
   } catch {
     // ignore
   }

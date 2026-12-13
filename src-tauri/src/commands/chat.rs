@@ -222,6 +222,14 @@ pub async fn chat_image(
 }
 
 #[tauri::command]
-pub async fn chat_continue(core: CoreState<'_>, id: String) -> Result<(), AppError> {
-    blocking(&core, move |c| c.chats().chat_continue(&id)).await
+pub async fn chat_continue(
+    core: CoreState<'_>,
+    id: String,
+    bot_id: Option<String>,
+) -> Result<(), AppError> {
+    blocking(&core, move |c| match bot_id {
+        Some(bot) => c.chats().chat_retry(&id, &bot),
+        None => c.chats().chat_continue(&id),
+    })
+    .await
 }

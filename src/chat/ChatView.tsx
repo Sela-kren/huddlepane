@@ -35,9 +35,17 @@ import { Composer, type ComposerHandle } from './Composer';
 import { useFileDrop } from './drop';
 import { LiveMessage, Message } from './Message';
 import { BotBadge, ChatIcon, EditMark, RunMark, ToolsMark } from './parts';
-import { PANEL_FITS, PANEL_WIDTH, panelWidth, savePanel, usePanelStore } from './panel';
+import {
+  PANEL_FITS,
+  PANEL_WIDTH,
+  panelWidth,
+  saveFolded,
+  savePanel,
+  useFoldStore,
+  usePanelStore,
+} from './panel';
 import { parseSlash } from './slash';
-import { waitLabel } from './team';
+import { failuresOf, teamOf, waitLabel } from './team';
 import { TeamPanel } from './TeamPanel';
 import { WorkLines } from './WorkLines';
 import { brainAbout } from './brain';
@@ -141,6 +149,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   const teamButton = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(0);
   const panel = usePanelStore();
+  const folded = useFoldStore((s) => s.folded);
   const [drawer, setDrawer] = useState(false);
   useLayoutEffect(() => {
     const el = rootRef.current;
@@ -194,6 +203,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
   };
 
   const failed = chat.messages[count - 1]?.kind === 'error';
+  const failedNow = useMemo(() => failuresOf(teamOf(chat, bots)), [chat, bots]);
 
   return (
     <div
@@ -262,6 +272,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
                     previous={chat.messages[i - 1]}
                     names={names}
                     fresh={Date.parse(m.at) > openedAt}
+                    retry={failedNow.has(m.id)}
                     onReply={bots.length > 1 ? mention : undefined}
                   />
                 ))}
@@ -295,7 +306,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
               </button>
             </div>
           )}
-          <WorkLines chat={chat} bots={bots} onShow={showBot} />
+          <WorkLines chat={chat} bots={bots} folded={folded} onFold={saveFolded} onShow={showBot} />
           <Composer
             ref={composer}
             chatId={chat.id}
@@ -450,6 +461,9 @@ function TeamButton({
   );
 }
 
+/** More bots than this show as badges only, so that all of them fit. */
+const MANY_BOTS = 4;
+
 function ChatHeader({
   chat,
   bots,
@@ -470,7 +484,7 @@ function ChatHeader({
         <ChatIcon kind={chat.kind} />
       </span>
       <h2 title={chat.name}>{chat.name}</h2>
-      <ul className="chat-bots" aria-label="Bots">
+      <ul className={bots.length > MANY_BOTS ? 'chat-bots many' : 'chat-bots'} aria-label="Bots">
         {bots.map((b, i) => {
           const main = chat.kind === 'group' && bots.length > 1 && i === 0;
           const tools = toolNames(b);

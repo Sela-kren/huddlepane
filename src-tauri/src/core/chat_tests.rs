@@ -1585,6 +1585,30 @@ fn an_error_pauses_and_continue_retries() {
 }
 
 #[test]
+fn a_bot_that_failed_can_try_again_while_others_work() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);
+    f.script
+        .push("Coder", &[Step::Fail("empty"), Step::Say("here it is")]);
+    f.script.push("Reviewer", &[Step::Hold("done")]);
+    f.svc.chat_send(&id, "@all go", &[]).unwrap();
+    let texts = || -> Vec<String> {
+        let d = f.svc.chat_get(&id).unwrap();
+        d.messages.into_iter().map(|m| m.text).collect()
+    };
+    f.wait("the error", || texts().iter().any(|t| t == "empty"));
+    // The other one is still at it, so there is nothing to continue.
+    assert_eq!(
+        f.svc.chat_get(&id).unwrap().summary.state,
+        ChatState::Working
+    );
+    f.svc.chat_retry(&id, &f.coder.id).unwrap();
+    f.wait("the answer", || texts().iter().any(|t| t == "here it is"));
+    assert!(f.svc.chat_retry(&id, "nobody").is_err());
+    f.svc.chat_stop(&id, None).unwrap();
+}
+
+#[test]
 fn a_deleted_account_is_reported_in_the_chat() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Direct, &[&f.tester]);

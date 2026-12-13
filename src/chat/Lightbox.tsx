@@ -4,6 +4,7 @@ import { trapTab, useDialogFocus } from '../components/dialogs/focus';
 import { Codicon } from '../components/primitives';
 import { useChatsStore } from '../stores/chats';
 import { useUiStore } from '../stores/ui';
+import { DrawOnPicture } from './DrawOnPicture';
 import { messageTime } from './format';
 import { BotBadge } from './parts';
 import { picturesOf, usePicture } from './pictures';
@@ -25,23 +26,43 @@ export function Lightbox({ chatId, name: startName }: { chatId: string; name: st
     return found;
   }, [detail, turns, bots, startName]);
   const [name, setName] = useState(startName);
+  const [drawing, setDrawing] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const drawButton = useRef<HTMLButtonElement>(null);
   useDialogFocus(ref, '[data-autofocus]');
 
   const index = pictures.findIndex((p) => p.name === name);
-  const shown = pictures[index];
+  // When a bot finishes, its picture is in no list until its message is there. Keep showing it.
+  const found = pictures[index];
+  const [known, setKnown] = useState(found);
+  if (found && found !== known) setKnown(found);
+  const shown = found ?? known;
+  const { picture, failed } = usePicture(chatId, name);
   useEffect(() => {
     if (!shown) close();
   }, [shown, close]);
   if (!shown) return null;
+  const canDraw = !!picture && !!detail;
 
   const go = (step: number) => {
     const next = pictures[index + step];
     if (next) setName(next.name);
   };
 
+  const draw = (on: boolean) => {
+    setDrawing(on);
+    // Writing the request starts at once.
+    if (on) setTimeout(() => ref.current?.querySelector('textarea')?.focus());
+    else drawButton.current?.focus();
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') close();
+    if (drawing && e.key !== 'Escape') {
+      trapTab(e, ref.current);
+      return;
+    }
+    if (drawing) draw(false);
+    else if (e.key === 'Escape') close();
     else if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'ArrowRight') go(1);
     else if (e.key === 'Home') go(-index);
@@ -71,13 +92,14 @@ export function Lightbox({ chatId, name: startName }: { chatId: string; name: st
   return (
     <div
       ref={ref}
-      className="lightbox"
+      className={`lightbox ${drawing ? 'drawing' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={`Picture from ${shown.author}`}
       onKeyDown={onKeyDown}
       onClick={(e) => {
-        if (!(e.target as Element).closest('button, img')) close();
+        // A drawing is not closed by a click next to it.
+        if (!drawing && !(e.target as Element).closest('button, img')) close();
       }}
     >
       <div className="lightbox-bar">
@@ -85,8 +107,19 @@ export function Lightbox({ chatId, name: startName }: { chatId: string; name: st
         <b>{shown.author}</b>
         <span className="dim">{shown.at === null ? 'Just now' : messageTime(shown.at)}</span>
         <span className="count" role="status">
-          {index + 1} of {pictures.length}
+          {index >= 0 && `${index + 1} of ${pictures.length}`}
         </span>
+        <button
+          ref={drawButton}
+          type="button"
+          className="lightbox-draw"
+          title={drawing ? 'Back to the pictures (Esc)' : 'Draw on the picture and ask for changes'}
+          disabled={!canDraw}
+          onClick={() => draw(!drawing)}
+        >
+          <Codicon name={drawing ? 'arrow-left' : 'edit'} />
+          {drawing ? 'Back' : 'Draw'}
+        </button>
         <button
           type="button"
           className="lightbox-close"
@@ -98,21 +131,35 @@ export function Lightbox({ chatId, name: startName }: { chatId: string; name: st
           <Codicon name="close" />
         </button>
       </div>
-      {arrow(-1, 'chevron-left', 'Previous picture')}
-      <div className="lightbox-stage">
-        <BigPicture key={shown.name} chatId={chatId} name={shown.name} author={shown.author} />
-      </div>
-      {arrow(1, 'chevron-right', 'Next picture')}
+      {drawing && picture && detail ? (
+        <DrawOnPicture
+          chat={detail}
+          name={name}
+          picture={picture}
+          bots={detail.botIds.flatMap((id) => bots.find((b) => b.id === id) ?? [])}
+          from={shown.botId}
+          onSent={close}
+        />
+      ) : (
+        <>
+          {arrow(-1, 'chevron-left', 'Previous picture')}
+          <div className="lightbox-stage">
+            {picture ? (
+              <img
+                key={name}
+                src={picture.url}
+                alt={`Picture from ${shown.author}`}
+                draggable={false}
+              />
+            ) : (
+              <span className="dim">
+                {failed ? 'This picture was deleted, or could not be loaded.' : 'Loading...'}
+              </span>
+            )}
+          </div>
+          {arrow(1, 'chevron-right', 'Next picture')}
+        </>
+      )}
     </div>
-  );
-}
-
-function BigPicture({ chatId, name, author }: { chatId: string; name: string; author: string }) {
-  const { picture, failed } = usePicture(chatId, name);
-  if (picture) return <img src={picture.url} alt={`Picture from ${author}`} draggable={false} />;
-  return (
-    <span className="dim">
-      {failed ? 'This picture was deleted, or could not be loaded.' : 'Loading...'}
-    </span>
   );
 }

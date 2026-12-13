@@ -211,6 +211,13 @@ fn claude_args(turn: &BotTurn) -> Vec<String> {
     args
 }
 
+/// What a turn leaves running in the background ends with it, so commands run in the foreground
+/// and may take long (25 minutes, less than [`chat_process::turn_timeout`] with tools).
+const COMMAND_ENV: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+    ("BASH_MAX_TIMEOUT_MS", "1500000"),
+];
+
 /// Turn what Claude printed into the reply, or a sentence the user can act on.
 fn parse_reply(stdout: &str, stderr: &str, account: &str) -> Result<String, TurnError> {
     let out = stdout.trim();
@@ -235,16 +242,16 @@ fn parse_reply(stdout: &str, stderr: &str, account: &str) -> Result<String, Turn
     let detail = [result, stderr.trim(), raw]
         .into_iter()
         .find(|s| !s.is_empty())
-        .unwrap_or("Claude sent an empty reply. Press Continue to try again.");
+        .unwrap_or("Claude sent an empty reply. Press Try Again.");
     let lower = detail.to_lowercase();
     Err(TurnError::Failed(
         if lower.contains("/login") || lower.contains("not logged in") {
             format!(
                 "The account \"{account}\" is not logged in. Open a session with it, run /login, \
-                 then press Continue."
+                 then press Try Again."
             )
         } else if lower.contains("unknown option") {
-            "Your Claude Code is too old for chats. Run \"claude update\", then press Continue."
+            "Your Claude Code is too old for chats. Run \"claude update\", then press Try Again."
                 .to_string()
         } else {
             let short: String = detail.chars().take(400).collect();
@@ -320,6 +327,9 @@ impl Stream {
             return;
         };
         match v["type"].as_str().unwrap_or_default() {
+            // Claude's own short turn about a command that an earlier turn left running. It comes
+            // before the answer to the message.
+            "result" if v["origin"]["kind"] == "task-notification" => {}
             "result" => {
                 self.result = line.to_string();
                 self.window(&v["modelUsage"]);
@@ -508,8 +518,9 @@ impl BotRunner for ClaudeBotRunner {
             )
             .map_err(failed)?;
         }
-        let cmd =
+        let mut cmd =
             chat_process::command(&*self.runner, &AgentKind::Claude, claude_args(turn), turn)?;
+        cmd.envs(COMMAND_ENV.iter().copied());
         let servers = &turn.tools.servers;
         if !servers.is_empty() {
             write_mcp_config(&mcp_file(turn), servers).map_err(failed)?;
@@ -809,6 +820,13 @@ mod tests {
             "claude-opus-5-5[1m]": {"contextWindow": 1_000_000}}});
         let context = feed(result).unwrap().context.unwrap();
         assert_eq!((context.used, context.window), (1050, Some(1_000_000)));
+
+        // About a command that was left running: not the answer.
+        let note = json!({"type": "result", "is_error": false, "result": "", "num_turns": 0,
+            "origin": {"kind": "task-notification"}});
+        let mut early = Stream::default();
+        early.line(&note.to_string(), &cwd);
+        assert!(!early.finished(), "the answer is still to come");
 
         // The outcome comes last, whatever else was printed.
         s.line(

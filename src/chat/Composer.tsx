@@ -20,9 +20,9 @@ import {
   useAttachStore,
 } from './attach';
 import type { Bot } from '../ipc/types';
+import { BotPicker } from './BotPicker';
 import { findMentions, mentionOptions, mentionQuery, toggleMention } from './mentions';
 import { parseSlash, slashOptions, slashQuery, type SlashCommand } from './slash';
-import { BotBadge } from './parts';
 
 /** Unsent text per chat, so switching tabs does not lose it. */
 const drafts = new Map<string, string>();
@@ -312,7 +312,7 @@ export function Composer({
             onKeyDown={onKeyDown}
           />
           <div className="chat-input-bar">
-            <div className="chat-targets scroll" role="group" aria-label="Who should answer">
+            <div className="chat-targets">
               <button
                 type="button"
                 className="chat-target chat-slash"
@@ -336,49 +336,21 @@ export function Composer({
                 /
               </button>
               {names.length > 0 && (
-                <button
-                  type="button"
-                  className="chat-target"
-                  aria-pressed={everyone}
-                  title="Ask every bot"
-                  onClick={() => toggle('all')}
-                >
-                  <Codicon name="organization" />
-                  All
-                </button>
+                <BotPicker
+                  bots={bots}
+                  asked={said.flatMap((m) => m.name ?? [])}
+                  everyone={everyone}
+                  main={main}
+                  workingBotIds={workingBotIds}
+                  queued={queued}
+                  // The focus stays in the list, so that more can be picked.
+                  onToggle={(name) => {
+                    const next = toggleMention(text, name, names);
+                    change(next, next.length);
+                  }}
+                  onClose={() => inputRef.current?.focus()}
+                />
               )}
-              {names.length > 0 &&
-                bots.map((b) => {
-                  const asked = everyone || said.some((m) => m.name === b.name);
-                  const byDefault = said.length === 0 && b.name === main;
-                  const busy = workingBotIds.includes(b.id);
-                  const next = queued.includes(b.id);
-                  let title = byDefault
-                    ? `${b.name} answers when you pick nobody`
-                    : `Ask ${b.name}`;
-                  if (busy) title += `. ${b.name} is working now and answers after that.`;
-                  else if (next) title += `. ${b.name} is waiting for a turn.`;
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className={`chat-target ${byDefault ? 'default' : ''}`}
-                      aria-pressed={asked}
-                      title={title}
-                      onClick={() => toggle(b.name)}
-                    >
-                      <BotBadge botId={b.id} name={b.name} />
-                      {b.name}
-                      {(busy || next) && (
-                        <span
-                          className={`status-dot ${busy ? 'working' : 'waiting'}`}
-                          role="img"
-                          aria-label={busy ? 'Working' : 'Waiting'}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
             </div>
             {working && (
               <button

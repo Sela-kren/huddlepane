@@ -136,7 +136,8 @@
   min-width: 0;
   min-height: 0;
 }
-.lightbox-stage img {
+.lightbox-stage img,
+.lightbox-stage canvas {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
@@ -171,8 +172,126 @@
 .lightbox-arrow .codicon[class*='codicon-'] {
   font-size: 24px;
 }
+.lightbox-draw {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 30px;
+  margin: 0 4px 0 8px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.lightbox-draw:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+.lightbox-draw:disabled {
+  opacity: 0.4;
+}
+
+/* Drawing on it. */
+.lightbox.drawing {
+  grid-template: 48px minmax(0, 1fr) auto / minmax(0, 1fr);
+  row-gap: 10px;
+  padding: 0 16px 16px;
+}
+.lightbox.drawing .lightbox-bar {
+  padding: 0;
+}
+.lightbox.drawing .lightbox-stage {
+  position: relative;
+}
+.lightbox-stage canvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+.lightbox-stage canvas.text {
+  cursor: text;
+}
+.lightbox .markup-text {
+  position: absolute;
+  z-index: 1;
+  field-sizing: content;
+  min-width: 120px;
+  padding: 0;
+  border: 0;
+  outline: 1px dashed rgba(255, 255, 255, 0.8);
+  outline-offset: 3px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: system-ui, sans-serif;
+  font-weight: 600;
+  line-height: 1.15;
+  user-select: text;
+}
+.markup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.markup-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.markup-tools > i {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: rgba(255, 255, 255, 0.25);
+}
+.markup-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.markup-tools button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.markup-tools button[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.28);
+}
+.markup-tools button[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+.markup-tools .swatch {
+  width: 26px;
+}
+.markup-tools .swatch > span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+.markup-tools .swatch[aria-pressed='true'] > span {
+  box-shadow:
+    0 0 0 2px #3a3a3a,
+    0 0 0 4px #fff;
+}
+/* The request looks like the message box, in the theme. */
+.markup .chat-input {
+  color: var(--fg);
+}
+.markup .chat-input :focus-visible {
+  outline-color: var(--focus);
+}
+.lightbox .markup .chat-input textarea:focus-visible {
+  outline: none;
+}
 @media (max-width: 560px) {
-  .lightbox {
+  .lightbox:not(.drawing) {
     grid-template-columns: 40px minmax(0, 1fr) 40px;
   }
 }

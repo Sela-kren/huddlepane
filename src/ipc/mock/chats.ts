@@ -394,6 +394,9 @@ export class MockChats {
         return this.changeTasks(this.chat(str('id')), args.change as ChatTaskChange);
       case 'chat_continue': {
         const c = this.chat(str('id'));
+        const again = args.botId as string | null | undefined;
+        if (again && !this.rt(c.id).turns.has(again))
+          c.pending = [again, ...c.pending.filter((p) => p !== again)];
         Object.assign(this.rt(c.id), { paused: false, autoReplies: 0 });
         this.run(c);
         this.host.changed(c.id);
@@ -986,7 +989,7 @@ export class MockChats {
         c,
         'error',
         bot,
-        `The account "${bot.profile}" is not logged in. Open a session with it, run /login, then press Continue.`,
+        `The account "${bot.profile}" is not logged in. Open a session with it, run /login, then press Try Again.`,
       );
       return;
     }

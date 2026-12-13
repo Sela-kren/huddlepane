@@ -773,16 +773,18 @@ fn system_prompt(
              needs, stay in the project folder, never delete or overwrite what you did not make, \
              never install software or change settings of this computer, and never push, publish \
              or send anything. When you are not sure a command is safe, do not run it; say what \
-             you would run and why. Say in your message what you ran. Leave nothing running in \
-             the background.\n",
+             you would run and why. Say in your message what you ran. Wait for a long command, \
+             such as a build, with a timeout of up to 25 minutes: whatever still runs when your \
+             message ends is stopped.\n",
         );
     } else if *agent == AgentKind::Claude {
         s.push_str(if runs {
             "- You can run commands in the project folder. Commands that only look around there \
              run at once. For any other the User sees the command and picks Allow or Deny, so \
              run few, one thing at a time, and say in the description what it is for. When the \
-             User denies one, do not try another way; ask what they want instead. Leave nothing \
-             running in the background.\n"
+             User denies one, do not try another way; ask what they want instead. Wait for a \
+             long command, such as a build, with a timeout of up to 25 minutes: whatever still \
+             runs when your message ends is stopped.\n"
         } else {
             "- You cannot run commands. Never claim you ran, tested or changed something that \
              you did not.\n"
@@ -2239,6 +2241,23 @@ impl ChatService {
         Ok(())
     }
 
+    /// Let a bot that failed answer again, also while others are working.
+    pub fn chat_retry(&self, id: &str, bot_id: &str) -> AppResult<()> {
+        let mut st = self.lock();
+        let rec = st.chat(id)?;
+        if !rec.file.members.iter().any(|m| m.bot_id == bot_id) {
+            return Err(AppError::new(
+                ErrorCode::BotNotFound,
+                "This bot is no longer in the chat.",
+            ));
+        }
+        if !rec.running.iter().any(|r| r.bot_id == bot_id) {
+            rec.requeue(bot_id);
+        }
+        drop(st);
+        self.chat_continue(id)
+    }
+
     /// Stop every bot (the app is closing). Waits up to two seconds for them.
     pub fn stop_all(&self) {
         self.lock().chats.iter_mut().for_each(ChatRec::cancel);
@@ -2484,9 +2503,9 @@ impl ChatService {
                 rec.requeue(&bot.id);
                 None
             }
-            Err(TurnError::SessionMissing) => Some(
-                "The conversation could not be started. Press Continue to try again.".to_string(),
-            ),
+            Err(TurnError::SessionMissing) => {
+                Some("The conversation could not be started. Press Try Again.".to_string())
+            }
             Err(TurnError::Failed(text)) => Some(text),
             Ok(answer) => {
                 let (text, ended) = strip_end(&answer.text);

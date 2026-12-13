@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Bot, ChatDetail } from '../ipc/types';
 import { useChatsStore } from '../stores/chats';
 import { contextAbout, contextFull, contextLabel, contextNow, tokens } from './context';
+import { inOtherWords, SPINNERS, spinnerOf } from './flavor';
 import { WorkLines } from './WorkLines';
 
 describe('how full the memory is', () => {
@@ -61,8 +62,16 @@ describe('lines above the message box', () => {
     messages: [],
     ...patch,
   });
-  const show = (patch: Partial<ChatDetail>) =>
-    renderToStaticMarkup(<WorkLines chat={chat(patch)} bots={bots} onShow={() => undefined} />);
+  const show = (patch: Partial<ChatDetail>, folded = false) =>
+    renderToStaticMarkup(
+      <WorkLines
+        chat={chat(patch)}
+        bots={bots}
+        folded={folded}
+        onFold={() => undefined}
+        onShow={() => undefined}
+      />,
+    );
 
   it('has one for each bot at work, and who is next', () => {
     useChatsStore.setState({ live: {} });
@@ -76,6 +85,30 @@ describe('lines above the message box', () => {
     expect(html).toContain('132k/400k');
     expect(html).toContain('Stop Ben');
     expect(html).toContain('Next: Cat');
+  });
+
+  it('gives each bot its own sign and words', () => {
+    const html = show({ workingBotIds: ['ann', 'ben', 'cat'] });
+    for (const sign of ['spin-0', 'spin-1', 'spin-2']) expect(html).toContain(sign);
+    expect(html).toContain('Working it out…');
+    expect(new Set(Array.from({ length: SPINNERS }, (_, i) => spinnerOf(i))).size).toBe(SPINNERS);
+  });
+
+  it('keeps what a line is about when it changes the words', () => {
+    expect(inOtherWords('Reading src/a.ts', 0)).toBe('Reading src/a.ts');
+    expect(inOtherWords('Reading src/a.ts', 1)).toBe('Going through src/a.ts');
+    expect(inOtherWords('Searching the web for x', 1)).toBe('Looking on the web for x');
+    expect(inOtherWords('Waiting for the background Blender', 1)).toBe(
+      'Waiting for the background Blender',
+    );
+  });
+
+  it('folds into one row of names', () => {
+    const html = show({ workingBotIds: ['ann', 'ben'], queuedBotIds: ['cat'] }, true);
+    expect(html.match(/work-name /g)).toHaveLength(2);
+    expect(html).not.toContain('work-line');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('1 next');
   });
 
   it('is gone when nobody works', () => {

@@ -338,7 +338,7 @@ Command names are snake_case; arguments are passed as a camelCase object (Tauri 
 | `chat_clear`            | `{ id, botId? }`                                                  | `ChatDetail`                        |
 | `chat_compact`          | `{ id, botId? }`                                                  | `ChatDetail`                        |
 | `chat_image`            | `{ id, name }`                                                    | bytes                               |
-| `chat_continue`         | `{ id }`                                                          | `void`                              |
+| `chat_continue`         | `{ id, botId? }`                                                  | `void`                              |
 | `machines_list`         | none                                                              | `Machine[]`                         |
 | `machine_save`          | `{ id?, name, destination, port? }`                               | `Machine` without `link`, `message` |
 | `machine_delete`        | `{ id }`                                                          | `void`                              |
@@ -383,7 +383,7 @@ On `sessions-changed` the frontend calls `sessions_list` again.
 A bot is a name, a role and a Claude or Codex profile. A chat is `direct` (one or two bots) or a `group`. The types are in `core/chat.rs` and `src/ipc/types.ts`.
 
 - Engine (`core/chat.rs`): each turn runs in its own thread, taken from the chat's `pending` queue: one at a time in a direct chat, up to four at once in a group, never two of the same bot. A bot leaves the queue when its turn starts; on disk the running ones still count as due. In a direct chat two bots alternate until one ends its message with `[END]`. In a group the bots @mentioned in a message go into the queue; a user message without a mention goes to the first bot.
-- A chat pauses after 10 bot replies without a user message, on `chat_stop`, on an error and after an app restart. `chat_continue` resumes it, starting with the bot that was interrupted. A user message to a paused chat drops the queue and starts over.
+- A chat pauses after 10 bot replies without a user message, on `chat_stop`, on an error and after an app restart. `chat_continue` resumes it, starting with the bot that was interrupted; with `botId` (Try Again on an error) that bot answers again, also while others work. A user message to a paused chat drops the queue and starts over.
 - A turn (`core/chat_claude.rs`) is one `claude -p` process: prompt on stdin, JSON on stdout, `CLAUDE_CONFIG_DIR` of the bot's profile. Each bot keeps its own Claude conversation per chat (`--session-id`, then `--resume`) and receives only the messages it has not seen. Editing a chat or a bot starts new conversations with the history replayed.
 - Bots are read-only: `--restricted --tools Read,Glob,Grep --permission-prompts none --strict-mcp-config`. They run in the chat's folder, or in an empty `chats/rooms/<id>/`.
 - A bot with `canEdit` (off by default) may change files in chats that have a folder. It gets `--tools Read,Glob,Grep,Edit,Write --permission-mode acceptEdits --settings <rules>` on top of the flags above.

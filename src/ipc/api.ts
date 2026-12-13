@@ -343,8 +343,9 @@ export const chatImage = async (id: string, name: string): Promise<Blob> => {
   return new Blob([new Uint8Array(bytes)], { type: IMAGE_TYPES[ext] ?? '' });
 };
 
-/** Let a paused chat go on, or retry after an error. */
-export const chatContinue = (id: string) => callVoid('chat_continue', { id });
+/** Let a paused chat go on. With `botId` that bot, which failed, answers again. */
+export const chatContinue = (id: string, botId?: string) =>
+  callVoid('chat_continue', { id, botId: botId ?? null });
 
 // ---- MCP servers and skills -------------------------------------------------
 

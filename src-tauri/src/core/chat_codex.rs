@@ -272,7 +272,7 @@ fn outcome(stream: Stream, stderr: &str, account: &str) -> Result<Reply, TurnErr
     let detail = [stream.error.trim(), stderr.trim()]
         .into_iter()
         .find(|s| !s.is_empty())
-        .unwrap_or("Codex sent an empty reply. Press Continue to try again.");
+        .unwrap_or("Codex sent an empty reply. Press Try Again.");
     let lower = detail.to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
     Err(TurnError::Failed(
@@ -284,11 +284,11 @@ fn outcome(stream: Stream, stderr: &str, account: &str) -> Result<Reply, TurnErr
         ]) {
             format!(
                 "The account \"{account}\" is not signed in. Open a session with it and sign in, \
-                 then press Continue."
+                 then press Try Again."
             )
         } else if says(&["unknown feature", "unexpected argument"]) {
             "Your Codex has another version than HuddlePane expects. Run \"npm install -g \
-             @openai/codex@latest\", then press Continue."
+             @openai/codex@latest\", then press Try Again."
                 .to_string()
         } else {
             let short: String = detail.chars().take(400).collect();

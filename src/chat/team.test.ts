@@ -6,7 +6,7 @@ import { formatDuration, timeAgo, workedFor } from './format';
 import { PANEL_WIDTH, panelWidth, parsePanel } from './panel';
 import { picturesOf } from './pictures';
 import { blockedBy, needsReview, taskLine } from './tasks';
-import { nowLabel, pastSteps, teamLine, teamOf, waitLabel } from './team';
+import { failuresOf, nowLabel, pastSteps, teamLine, teamOf, waitersOf, waitLabel } from './team';
 
 const bot = (id: string): Bot => ({
   id,
@@ -79,6 +79,37 @@ describe('team', () => {
     expect(waitLabel(held, bots)).toBe('Waiting for ANN to finish in blender');
     expect(waitLabel(held, [])).toBe('Waiting for another bot to finish in blender');
     expect(waitLabel(turn('ann'), bots)).toBe('');
+  });
+
+  it('lets a bot try again whose last word is an error', () => {
+    const error = (id: string, at: string) => said(id, { kind: 'error', at });
+    const old = error('ann', '2026-01-01T10:00:00Z');
+    const again = error('ben', '2026-01-01T10:01:00Z');
+    const messages = [old, error('cat', '2026-01-01T10:00:30Z'), said('ann'), again];
+    // Ann answered since, Cat is at it again, Ben is stuck while she works.
+    const now = { ...chat, workingBotIds: ['cat'], queuedBotIds: ['ben'], messages };
+    expect([...failuresOf(teamOf(now, bots))]).toEqual([again.id]);
+  });
+
+  it('puts bots together that wait for the same thing', () => {
+    const on = (botId: string, tool = 'blender') => ({ waiting: { botId, tool } });
+    const turns = {
+      ann: turn('ann', on('dan')),
+      ben: turn('ben', on('dan')),
+      cat: turn('cat', on('dan', 'figma')),
+      dan: turn('dan'),
+    };
+    const all = {
+      ...chat,
+      workingBotIds: ['ann', 'ben', 'cat', 'dan'],
+      queuedBotIds: [],
+      asks: [],
+    };
+    const waiters = waitersOf(teamOf(all, bots, turns), bots);
+    expect(waiters.map((w) => [w.why, w.bots.map((b) => b.id)])).toEqual([
+      ['Waiting for DAN to finish in blender', ['ann', 'ben']],
+      ['Waiting for DAN to finish in figma', ['cat']],
+    ]);
   });
 
   it('tells paused bots from those that failed', () => {

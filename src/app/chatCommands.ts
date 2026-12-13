@@ -115,11 +115,12 @@ export async function stopChat(id: string, botId?: string): Promise<void> {
   }
 }
 
-export async function continueChat(id: string): Promise<void> {
+/** Let the bots go on. With `botId` that bot, which failed, answers again. */
+export async function continueChat(id: string, botId?: string): Promise<void> {
   try {
-    await chatContinue(id);
+    await chatContinue(id, botId);
   } catch (err) {
-    reportError(err, 'Could not continue the chat');
+    reportError(err, botId ? 'The bot could not try again' : 'Could not continue the chat');
   }
 }
 

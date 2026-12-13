@@ -30,6 +30,11 @@ export interface TeamMember {
   asks: ChatAsk[];
 }
 
+/** Ids of the errors that are the last word of a bot which is not working: it can try again. */
+export function failuresOf(team: readonly TeamMember[]): Set<string> {
+  return new Set(team.flatMap((m) => (m.status === 'error' && m.last ? [m.last.id] : [])));
+}
+
 /** In the middle of a turn, though it may have to wait. */
 export function isBusy(status: BotStatus): boolean {
   return status === 'working' || status === 'asking' || status === 'held';
@@ -90,12 +95,31 @@ export function waitLabel(
   return `Waiting for ${name} to finish in ${tool}`;
 }
 
-/** What a bot does this moment: `Reading src/a.ts`. */
-export function nowLabel(turn: LiveTurn | undefined): string {
+/** Bots that wait for the same thing, such as Blender. */
+export interface Waiters {
+  why: string;
+  bots: Bot[];
+}
+
+/** The bots that have to wait in the middle of a turn, by what they wait for. */
+export function waitersOf(team: readonly TeamMember[], bots: readonly Bot[]): Waiters[] {
+  const out: Waiters[] = [];
+  for (const { bot, status, turn } of team) {
+    if (status !== 'held') continue;
+    const why = waitLabel(turn, bots);
+    const same = out.find((w) => w.why === why);
+    if (same) same.bots.push(bot);
+    else out.push({ why, bots: [bot] });
+  }
+  return out;
+}
+
+/** What a bot does this moment: `Reading src/a.ts`. `full`: see `stepLabel`. */
+export function nowLabel(turn: LiveTurn | undefined, full = false): string {
   if (!turn) return 'Thinking';
   if (turn.writing) return 'Writing';
   const last = turn.steps[turn.steps.length - 1];
-  return last ? stepLabel(last, true) : 'Thinking';
+  return last ? stepLabel(last, true, full) : 'Thinking';
 }
 
 /** The steps before the one that `nowLabel` tells about. */

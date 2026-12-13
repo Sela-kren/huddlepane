@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Draw on a picture: open it, press Draw, mark it with a pen, arrows, boxes, circles or text, write what should change and send it back. The bot that made the picture is asked, unless you pick another one. A drawing that is not sent yet is kept until HuddlePane closes.
+- The lines of the bots at work fold into one row with a sign and a name for each bot. HuddlePane remembers it.
+- Each bot of a chat has its own moving sign while it works, and the lines say what it does in different words.
 - A shorter task list: finished tasks fold into one line ("20 done · 3 waiting for your OK") that opens on a click, and long tasks show three lines until you click them.
 - Above the message box each bot at work has its own line, like in Claude Code: what it does right now, how long it has been at it and how full its memory is. A click shows its message, and each can be stopped there.
 - Bots show how full their memory is, such as 132k/400k. All of it goes along with every reply, so a full one uses more of your limit.
@@ -44,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A large picture closed by itself when the bot that made it finished.
+- A bot that had left a command running in the background failed with "Claude sent an empty reply" the next time it was asked.
+- An error of a bot has a Try Again button, in the chat and in the Team panel. Before, there was no way to continue that bot while others were working.
+- Builds and other long commands of bots are no longer cut off at the end of a reply: bots wait for them, for up to 25 minutes.
 - Terminals on Windows wrap their text again when a pane changes its size, instead of leaving lines cut off or broken.
 - The last line and column of a terminal could be cut off.
 - Emoji such as ✅ moved the rest of a terminal line out of place.
@@ -53,7 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Text in chats is larger and easier to read, and terminals have more room between the lines and a lighter font.
-- In a narrow chat the bots at the top show as badges, so that more of them fit.
+- Who answers is picked with one button in the message box, which opens a list, instead of a button for each bot. It stays small however many bots a chat has.
+- In a narrow chat, or with more than four bots, the bots at the top show as badges, so that all of them fit.
+- Bots that wait for the same thing share one line above the message box, below those at work.
+- The cards in the Team panel are smaller, with the newest picture next to the steps instead of below them.
+- Steps of bots are easier to read: a command shows without the folder it starts in, a long path shows its end, and the whole text is in the tooltip.
 - The app is now called HuddlePane (it was AgentDeck). The `agentdeck` program, the `~/.agentdeck` data folder and the bundle identifier keep their names, so accounts stay logged in.
 
 ## [0.1.0] - 2026-12-11

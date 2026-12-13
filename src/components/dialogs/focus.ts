@@ -22,7 +22,7 @@ export function trapTab(e: KeyboardEvent, dialog: HTMLElement | null): void {
   if (e.key !== 'Tab' || !dialog) return;
   const focusables = [
     ...dialog.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]',
+      'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]',
     ),
   ];
   if (focusables.length === 0) return;

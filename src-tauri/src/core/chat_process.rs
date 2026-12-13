@@ -36,7 +36,8 @@ const SCAN: Duration = Duration::from_secs(1);
 const LINGER: Duration = Duration::from_secs(10);
 /// Most steps kept of one turn.
 pub const MAX_STEPS: usize = 60;
-pub const MAX_TARGET_CHARS: usize = 160;
+/// Commands often start with a `cd` to a long folder; what they do comes after that.
+pub const MAX_TARGET_CHARS: usize = 400;
 
 /// Inherited variables that would tie the bot to another agent or HuddlePane
 /// session (HuddlePane itself may have been started from one).
@@ -236,14 +237,14 @@ pub fn talk<F: Follow>(
         if started.elapsed() >= TURN_LIMIT {
             kill(&mut child);
             return Err(TurnError::Failed(format!(
-                "Still not finished after {} hours, so it was stopped. Press Continue to go on.",
+                "Still not finished after {} hours, so it was stopped. Press Try Again to go on.",
                 TURN_LIMIT.as_secs() / 3600
             )));
         }
         if Instant::now() >= deadline {
             kill(&mut child);
             return Err(TurnError::Failed(format!(
-                "Nothing happened for {} minutes, so it was stopped. Press Continue to try again.",
+                "Nothing happened for {} minutes, so it was stopped. Press Try Again.",
                 timeout.as_secs() / 60
             )));
         }

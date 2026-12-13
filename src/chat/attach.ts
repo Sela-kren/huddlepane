@@ -56,7 +56,7 @@ export function fileProblem(file: Pick<File, 'name' | 'type' | 'size'>): string 
   return null;
 }
 
-function base64(file: File): Promise<string> {
+export function base64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {

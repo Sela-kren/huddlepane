@@ -17,8 +17,51 @@ function verbOf(tool: string): Verb {
 /** What an MCP tool is called in Claude Code: `mcp__<server>__<tool>`. */
 const MCP = /^mcp__(.+?)(?:__(.+))?$/;
 
-/** What was used: `blender: get objects summary`, `the skill blender-3d`. */
-function usedName({ tool, target }: BotStep): string {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+/** A path up to this long is shown as it is. */
+const MAX_PATH = 40;
+
+/** The end of a long path, which says most: `…/town/island.py`. */
+export function shortPath(path: string): string {
+  if (path.length <= MAX_PATH) return path;
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  const last = parts.pop();
+  if (!last) return path;
+  if (UUID.test(last)) return `…/${last.slice(0, 8)}`;
+  const folder = parts.pop();
+  return folder && !UUID.test(folder) ? `…/${folder}/${last}` : `…/${last}`;
+}
+
+/** `cd folder &&`, `NAME=value;` or `NAME=value` before a command: not what it does. */
+const LEAD = new RegExp(
+  String.raw`^(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)[ \t]*(?:&&|;|\n)|` +
+    String.raw`(?:export\s+)?\w+=(?:"[^"$\x60]*"|'[^']*'|[^\s;&|$\x60("']*)(?:[ \t]*(?:&&|;|\n)|[ \t]+))\s*(?=\S)`,
+);
+const QUOTED_PATH = /(["'])((?:[a-z]:[\\/]|\/)[^"'\n]*)\1/gi;
+const BARE_PATH = /(?<![\w.:~*}$/\\-])(?:[a-z]:[\\/]|\/)[^\s"';|&()<>]+/gi;
+
+/** What a command does, without the folder it starts in and the text of a script in it. */
+export function shortCommand(command: string): string {
+  let text = command.trim();
+  for (let lead = LEAD.exec(text); lead; lead = LEAD.exec(text)) text = text.slice(lead[0].length);
+  text = text
+    .replace(/\s*<<-?\s*["']?\w+["']?[\s\S]*$/, '')
+    .replace(/\b(python3?|node) -[ce] ["'][\s\S]*$/, '$1 -')
+    .replace(/\b(python3?|node) -$/, '$1 script')
+    .replace(QUOTED_PATH, (_, _quote, path: string) => shortPath(path))
+    .replace(BARE_PATH, shortPath)
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (/^python3? script$/.test(text)) return 'a Python script';
+  if (text === 'node script') return 'a Node script';
+  return text;
+}
+
+/**
+ * What was used: `blender: get objects summary`, `the skill blender-3d`. `full` keeps paths and
+ * commands as they are.
+ */
+function usedName({ tool, target }: BotStep, full: boolean): string {
   const [, server, name] = MCP.exec(tool) ?? [];
   if (server) {
     const what = [name?.replace(/[_-]+/g, ' ').trim(), target].filter(Boolean).join(' ');
@@ -34,7 +77,9 @@ function usedName({ tool, target }: BotStep): string {
   const what = target.replace(/\s+/g, ' ').trim();
   if (tool === 'WebSearch') return what || 'something';
   if (tool === 'WebFetch') return what || 'a page';
-  if (verbOf(tool) === 'run') return what || 'a command';
+  const verb = verbOf(tool);
+  if (verb === 'run') return (full ? what : shortCommand(target)) || what || 'a command';
+  if (!full && (verb === 'read' || verb === 'change')) return shortPath(what) || tool;
   return what || tool;
 }
 
@@ -116,13 +161,16 @@ const HUDDLE = new Map<string, readonly [string, string, string]>([
   ],
 ]);
 
-/** One step: `Reading src/a.ts`, or `Read src/a.ts` once it is over. */
-export function stepLabel(step: BotStep, now = false): string {
+/**
+ * One step: `Reading src/a.ts`, or `Read src/a.ts` once it is over. `full`: with the whole path or
+ * command, for a tooltip.
+ */
+export function stepLabel(step: BotStep, now = false, full = false): string {
   const own = HUDDLE.get(step.tool);
   if (own && !step.missing) return own[step.failed ? 2 : now ? 0 : 1];
   // A skill is a text that the bot reads.
   const verb = step.tool === 'Skill' ? 'read' : verbOf(step.tool);
-  const what = usedName(step);
+  const what = usedName(step, full);
   if (step.failed) return `Could not ${TRY[verb]} ${what}`;
   if (step.missing) return `Did not find ${what}`;
   return `${(now ? NOW : DONE)[verb]} ${what}`;

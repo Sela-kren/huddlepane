@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { openBotMenu } from '../app/botMenu';
 import { compactChat, openBotTerminal, stopChat } from '../app/chatCommands';
@@ -8,6 +8,7 @@ import type { Bot, BotContext, BotStep, ChatDetail } from '../ipc/types';
 import { useChatsStore } from '../stores/chats';
 import { AskCard } from './AskCard';
 import { contextNow } from './context';
+import { TryAgain } from './Message';
 import { ContextMeter } from './ContextMeter';
 import { formatDuration } from './format';
 import { BotBadge } from './parts';
@@ -29,8 +30,8 @@ import { Ago, Elapsed } from './Ticker';
 import { brainAbout, brainLabel } from './brain';
 
 /** Steps of a working bot shown without being asked, the current one included. */
-const FEW_STEPS = 5;
-const MAX_PICTURES = 9;
+const FEW_STEPS = 3;
+const MAX_PICTURES = 8;
 
 /** Who is working on what, next to the conversation. */
 export function TeamPanel({
@@ -143,6 +144,8 @@ function Card({
   const working = status === 'working';
   const { label, icon } = BOT_STATUS[status];
   const waiting = status === 'held' ? waitLabel(turn, bots) : '';
+  const steps = busy ? [] : (last?.steps ?? []);
+  const picture = turn?.images[turn.images.length - 1];
   return (
     <li className={`team-card ${status}`}>
       <div className="team-top">
@@ -184,7 +187,9 @@ function Card({
       </div>
       <div className="team-status">
         <Codicon name={icon} className={working ? 'codicon-modifier-spin' : ''} />
-        <span className="word">{label}</span>
+        <span className="word" title={waiting || undefined}>
+          {waiting || label}
+        </span>
         <span className="dim">
           {busy && turn && <Elapsed since={turn.startedAt} />}
           {status === 'done' && last && (
@@ -201,49 +206,46 @@ function Card({
       {asks.map((a) => (
         <AskCard key={a.id} chatId={chatId} ask={a} name={bot.name} />
       ))}
-      {busy ? (
+      {status === 'held' ? null : busy ? (
         <WorkingSteps
           past={working ? pastSteps(turn) : (turn?.steps ?? [])}
-          now={working ? nowLabel(turn) : waiting}
+          now={working ? nowLabel(turn) : ''}
+          nowFull={working ? nowLabel(turn, true) : ''}
           step={working && turn && !turn.writing ? turn.steps[turn.steps.length - 1] : undefined}
           writing={turn?.writing ?? false}
-          still={!working}
-        />
+        >
+          {picture && (
+            <div className="team-picture">
+              <PictureButton
+                chatId={chatId}
+                name={picture}
+                label={`Open the newest picture from ${bot.name}`}
+              />
+            </div>
+          )}
+        </WorkingSteps>
       ) : (
         <>
-          {status === 'error' && last && <p className="team-error">{last.text}</p>}
-          <DoneSteps steps={last?.steps ?? []} />
+          {status === 'error' && last && (
+            <div className="team-failed">
+              <p className="team-error" title={last.text}>
+                {last.text}
+              </p>
+              <TryAgain chatId={chatId} botId={bot.id} name={bot.name} />
+            </div>
+          )}
+          <DoneSteps steps={steps} />
         </>
       )}
-      {busy && <NewestPicture chatId={chatId} names={turn?.images ?? []} author={bot.name} />}
     </li>
   );
 }
 
-function NewestPicture({
-  chatId,
-  names,
-  author,
-}: {
-  chatId: string;
-  names: readonly string[];
-  author: string;
-}) {
-  const name = names[names.length - 1];
-  if (!name) return null;
-  return (
-    <div className="team-picture">
-      <PictureButton chatId={chatId} name={name} label={`Open the newest picture from ${author}`} />
-    </div>
-  );
-}
-
 function StepRow({ step }: { step: BotStep }) {
-  const label = stepLabel(step);
   return (
-    <li className={step.failed ? 'failed' : undefined} title={label}>
+    <li className={step.failed ? 'failed' : undefined} title={stepLabel(step, false, true)}>
       <Codicon name={stepIcon(step)} />
-      <span>{label}</span>
+      <span>{stepLabel(step)}</span>
     </li>
   );
 }
@@ -252,43 +254,48 @@ function StepRow({ step }: { step: BotStep }) {
 function WorkingSteps({
   past,
   now,
+  nowFull,
   step,
   writing,
-  still,
+  children,
 }: {
   past: readonly BotStep[];
   /** May be empty. */
   now: string;
+  /** `now` with the whole path or command. */
+  nowFull: string;
   /** The step that `now` tells about. */
   step: BotStep | undefined;
   writing: boolean;
-  /** It has to wait. */
-  still: boolean;
+  /** Its newest picture, next to the steps. */
+  children?: ReactNode;
 }) {
   const [all, setAll] = useState(false);
   const hidden = all ? 0 : Math.max(0, past.length - (FEW_STEPS - 1));
   let icon = 'lightbulb';
-  if (still) icon = 'clock';
-  else if (step) icon = stepIcon(step);
+  if (step) icon = stepIcon(step);
   else if (writing) icon = 'edit';
   return (
-    <div className="team-steps">
-      {past.length > FEW_STEPS - 1 && (
-        <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? 'Show fewer steps' : `Show all ${past.length + 1} steps`}
-        </button>
-      )}
-      <ul className="team-list">
-        {past.slice(hidden).map((s, i) => (
-          <StepRow key={hidden + i} step={s} />
-        ))}
-        {now && (
-          <li key={`now ${now}`} className={still ? 'now held' : 'now'} title={now}>
-            <Codicon name={icon} />
-            <span className={still ? undefined : 'chat-shimmer'}>{now}</span>
-          </li>
+    <div className="team-steps team-now">
+      <div>
+        {past.length > FEW_STEPS - 1 && (
+          <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Show fewer steps' : `Show all ${past.length + 1} steps`}
+          </button>
         )}
-      </ul>
+        <ul className="team-list">
+          {past.slice(hidden).map((s, i) => (
+            <StepRow key={hidden + i} step={s} />
+          ))}
+          {now && (
+            <li key={`now ${now}`} className="now" title={nowFull}>
+              <Codicon name={icon} />
+              <span className="chat-shimmer">{now}</span>
+            </li>
+          )}
+        </ul>
+      </div>
+      {children}
     </div>
   );
 }
