@@ -26,7 +26,7 @@ use super::chat::{
     BotRunner, BotStep, BotTurn, LiveTurn, Reply, ToolAsk, TurnError, TurnHost, Verdict,
 };
 use super::chat_context::{self, BotContext};
-use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS, Want};
+use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS, QuietLimits, Want};
 use super::error::AppError;
 use super::fsutil;
 use super::profile::AgentKind;
@@ -212,7 +212,7 @@ fn claude_args(turn: &BotTurn) -> Vec<String> {
 }
 
 /// What a turn leaves running in the background ends with it, so commands run in the foreground
-/// and may take long (25 minutes, less than [`chat_process::turn_timeout`] with tools).
+/// and may take long (25 minutes, less than [`QuietLimits::step`]).
 const COMMAND_ENV: &[(&str, &str)] = &[
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("BASH_MAX_TIMEOUT_MS", "1500000"),
@@ -525,7 +525,7 @@ impl BotRunner for ClaudeBotRunner {
         if !servers.is_empty() {
             write_mcp_config(&mcp_file(turn), servers).map_err(failed)?;
         }
-        let timeout = chat_process::turn_timeout(turn);
+        let limits = QuietLimits::of(turn);
         let ask = asks(turn);
         let prompt = match ask {
             true => {
@@ -534,7 +534,7 @@ impl BotRunner for ClaudeBotRunner {
             }
             false => turn.prompt.clone(),
         };
-        let done = chat_process::talk::<Stream>(cmd, turn, &prompt, ask, timeout, cancel, host);
+        let done = chat_process::talk::<Stream>(cmd, turn, &prompt, ask, limits, cancel, host);
         if !servers.is_empty() {
             let _ = std::fs::remove_file(mcp_file(turn)); // It can hold keys.
         }

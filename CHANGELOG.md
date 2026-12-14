@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A large picture closed by itself when the bot that made it finished.
 - A bot that had left a command running in the background failed with "Claude sent an empty reply" the next time it was asked.
 - An error of a bot has a Try Again button, in the chat and in the Team panel. Before, there was no way to continue that bot while others were working.
+- A bot without tools such as Blender was stopped after 10 quiet minutes, even in the middle of a long build. While a command runs it now has 30.
+- When one bot of a group fails, the others keep working. Only the one that failed waits for Try Again, and you get a notification.
 - Builds and other long commands of bots are no longer cut off at the end of a reply: bots wait for them, for up to 25 minutes.
 - Terminals on Windows wrap their text again when a pane changes its size, instead of leaving lines cut off or broken.
 - The last line and column of a terminal could be cut off.

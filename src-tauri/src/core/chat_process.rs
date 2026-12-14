@@ -17,14 +17,29 @@ use super::runner::CommandRunner;
 /// Longest a bot may go without any sign of work (output, a step, a tool
 /// result) before it counts as stuck. A reply that keeps working can take
 /// longer, up to [`TURN_LIMIT`].
-pub fn turn_timeout(turn: &BotTurn) -> Duration {
-    // One step in another program (a render, a build) can be long and quiet.
-    let minutes = if turn.tools.servers.is_empty() {
-        10
-    } else {
-        30
-    };
-    Duration::from_secs(minutes * 60)
+#[derive(Clone, Copy)]
+pub struct QuietLimits {
+    /// While no step is known to run.
+    pub idle: Duration,
+    /// While a step runs: a build or a render prints nothing for a long time.
+    pub step: Duration,
+}
+
+impl QuietLimits {
+    pub fn of(turn: &BotTurn) -> Self {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        // Not every agent tells which step runs, so with other programs at
+        // hand any silence may be one.
+        let idle = if turn.tools.servers.is_empty() {
+            10
+        } else {
+            30
+        };
+        Self {
+            idle: minutes(idle),
+            step: minutes(30),
+        }
+    }
 }
 /// Longest a single reply may take, however busy the bot is.
 const TURN_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
@@ -145,7 +160,7 @@ pub fn talk<F: Follow>(
     turn: &BotTurn,
     prompt: &str,
     asks: bool,
-    timeout: Duration,
+    limits: QuietLimits,
     cancel: &AtomicBool,
     host: &dyn TurnHost,
 ) -> Result<(F, String), TurnError> {
@@ -192,8 +207,8 @@ pub fn talk<F: Follow>(
     let mut pictures = Pictures::new(&turn.images, turn.room.as_deref());
     let mut now = LiveTurn::default();
     let mut scanned = Instant::now();
-    // Returns whether the bot showed any sign of work.
-    let mut report = |done: bool| -> bool {
+    // Returns whether the bot showed any sign of work, and whether a step runs.
+    let mut report = |done: bool| -> (bool, bool) {
         let (news, bytes) = {
             let mut f = locked();
             (f.news(), f.pictures())
@@ -213,12 +228,13 @@ pub fn talk<F: Follow>(
             now.images.clone_from(&pictures.names);
             host.live(&now);
         }
-        changed
+        (changed, !now.running.is_empty())
     };
     let stderr = child.stderr.take().map(read_all);
 
     let started = Instant::now();
-    let mut deadline = started + timeout;
+    let mut quiet_since = started;
+    let mut limit = limits.idle;
     let mut wanted: Vec<ToolAsk> = Vec::new();
     let mut ended: Option<Instant> = None;
     loop {
@@ -241,11 +257,11 @@ pub fn talk<F: Follow>(
                 TURN_LIMIT.as_secs() / 3600
             )));
         }
-        if Instant::now() >= deadline {
+        if quiet_since.elapsed() >= limit {
             kill(&mut child);
             return Err(TurnError::Failed(format!(
                 "Nothing happened for {} minutes, so it was stopped. Press Try Again.",
-                timeout.as_secs() / 60
+                limit.as_secs() / 60
             )));
         }
         if asks && ended.is_none() {
@@ -271,7 +287,7 @@ pub fn talk<F: Follow>(
             });
             if !wanted.is_empty() {
                 // The time the user takes is not the bot's.
-                deadline += POLL;
+                quiet_since += POLL;
             }
             if finished {
                 send = None;
@@ -282,9 +298,11 @@ pub fn talk<F: Follow>(
             kill(&mut child);
             break;
         }
-        if report(false) {
-            deadline = Instant::now() + timeout;
+        let (news, stepping) = report(false);
+        if news {
+            quiet_since = Instant::now();
         }
+        limit = if stepping { limits.step } else { limits.idle };
         std::thread::sleep(POLL);
     }
     if let Some(h) = stdout {
@@ -303,16 +321,23 @@ mod tests {
     use crate::core::profile::Profile;
     use crate::core::testutil::TempDir;
 
-    /// Counts every line as a sign of work.
+    /// Counts every line as a sign of work. `step` starts a step that does not
+    /// end.
     #[derive(Debug, Default)]
-    struct Lines(bool);
+    struct Lines {
+        news: bool,
+        live: LiveTurn,
+    }
 
     impl Follow for Lines {
-        fn line(&mut self, _line: &str, _cwd: &Path) {
-            self.0 = true;
+        fn line(&mut self, line: &str, _cwd: &Path) {
+            self.news = true;
+            if line.trim() == "step" {
+                self.live.running.push(("1".into(), "Bash".into()));
+            }
         }
         fn news(&mut self) -> Option<LiveTurn> {
-            std::mem::take(&mut self.0).then(LiveTurn::default)
+            std::mem::take(&mut self.news).then(|| self.live.clone())
         }
         fn pictures(&mut self) -> Vec<Vec<u8>> {
             Vec::new()
@@ -329,14 +354,15 @@ mod tests {
         fn withdraw(&self, _ask_id: &str) {}
     }
 
-    fn script(lines: u32, pause_ms: u32) -> Command {
+    /// Prints `word` so many times, with a pause after each.
+    fn script(word: &str, lines: u32, pause_ms: u32) -> Command {
         if cfg!(windows) {
             let mut cmd = Command::new("powershell");
             cmd.args([
                 "-NoProfile",
                 "-Command",
                 &format!(
-                    "1..{lines} | % {{ Write-Output x; Start-Sleep -Milliseconds {pause_ms} }}"
+                    "1..{lines} | % {{ Write-Output {word}; Start-Sleep -Milliseconds {pause_ms} }}"
                 ),
             ]);
             cmd
@@ -345,13 +371,18 @@ mod tests {
             let pause = f64::from(pause_ms) / 1000.0;
             cmd.args([
                 "-c",
-                &format!("for i in $(seq {lines}); do echo x; sleep {pause}; done"),
+                &format!("for i in $(seq {lines}); do echo {word}; sleep {pause}; done"),
             ]);
             cmd
         }
     }
 
-    fn run(cmd: Command, tmp: &TempDir) -> Result<(Lines, String), TurnError> {
+    fn run(
+        cmd: Command,
+        tmp: &TempDir,
+        idle: u64,
+        step: u64,
+    ) -> Result<(Lines, String), TurnError> {
         let turn = BotTurn {
             profile: Profile {
                 name: "work".into(),
@@ -383,7 +414,10 @@ mod tests {
             &turn,
             "",
             false,
-            Duration::from_secs(2),
+            QuietLimits {
+                idle: Duration::from_secs(idle),
+                step: Duration::from_secs(step),
+            },
             &cancel,
             &Quiet,
         )
@@ -392,14 +426,23 @@ mod tests {
     #[test]
     fn a_busy_bot_may_take_longer_than_the_quiet_limit() {
         let tmp = TempDir::new();
-        // About 5 s in all, but never 2 s without a line.
-        assert!(run(script(10, 500), &tmp).is_ok());
+        // About 7 s in all, but never 5 s without a line. A shell can take
+        // seconds to start on a busy computer.
+        assert!(run(script("x", 14, 500), &tmp, 5, 5).is_ok());
+    }
+
+    #[test]
+    fn a_long_quiet_step_is_not_stuck() {
+        let tmp = TempDir::new();
+        assert!(run(script("step", 1, 8000), &tmp, 5, 60).is_ok());
+        // But it does not go on for ever.
+        assert!(run(script("step", 1, 30_000), &tmp, 60, 2).is_err());
     }
 
     #[test]
     fn a_quiet_bot_is_stopped() {
         let tmp = TempDir::new();
-        let err = run(script(1, 8000), &tmp).unwrap_err();
+        let err = run(script("x", 1, 30_000), &tmp, 2, 60).unwrap_err();
         let TurnError::Failed(text) = err else {
             panic!("not stopped");
         };

@@ -202,7 +202,6 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
     flashTimer.current = setTimeout(() => el.classList.remove('flash'), 1600);
   };
 
-  const failed = chat.messages[count - 1]?.kind === 'error';
   const failedNow = useMemo(() => failuresOf(teamOf(chat, bots)), [chat, bots]);
 
   return (
@@ -299,7 +298,7 @@ function ChatPane({ chat, focused }: { chat: ChatDetail; focused: boolean }) {
             <div className="chat-paused" role="status">
               <Codicon name="debug-pause" />
               <span className="msg">
-                {failed ? 'A bot could not answer.' : 'The bots are paused.'}
+                {failedNow.size > 0 ? 'A bot could not answer.' : 'The bots are paused.'}
               </span>
               <button type="button" className="btn" onClick={() => void continueChat(chat.id)}>
                 Continue

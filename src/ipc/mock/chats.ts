@@ -78,7 +78,10 @@ interface Runtime {
   compacted: string[];
   paused: boolean;
   autoReplies: number;
+  /** A bot failed once; the next try works. */
   failed: boolean;
+  /** The bots that failed and wait for the user. */
+  stuck: Set<string>;
   asks: ChatAsk[];
   /** What was allowed for good: bot, kind and text. */
   always: Set<string>;
@@ -397,6 +400,8 @@ export class MockChats {
         const again = args.botId as string | null | undefined;
         if (again && !this.rt(c.id).turns.has(again))
           c.pending = [again, ...c.pending.filter((p) => p !== again)];
+        if (again) this.rt(c.id).stuck.delete(again);
+        else this.rt(c.id).stuck.clear();
         Object.assign(this.rt(c.id), { paused: false, autoReplies: 0 });
         this.run(c);
         this.host.changed(c.id);
@@ -418,6 +423,7 @@ export class MockChats {
         paused: false,
         autoReplies: 0,
         failed: false,
+        stuck: new Set(),
         asks: [],
         always: new Set(),
         taskOf: new Map(),
@@ -456,13 +462,14 @@ export class MockChats {
   private summary(c: MockChat): ChatSummary {
     const rt = this.rt(c.id);
     const working = rt.turns.size > 0;
+    const held = c.pending.length > 0 && (rt.paused || c.pending.every((p) => rt.stuck.has(p)));
     return structuredClone({
       id: c.id,
       kind: c.kind,
       name: c.name,
       cwd: c.cwd,
       botIds: c.botIds,
-      state: working ? 'working' : rt.paused && c.pending.length > 0 ? 'paused' : 'idle',
+      state: working ? 'working' : held ? 'paused' : 'idle',
       workingBotIds: [...rt.turns.keys()],
       queuedBotIds: c.pending,
       asks: rt.asks,
@@ -638,7 +645,9 @@ export class MockChats {
 
   /** Queue a bot, once. The bot that is writing may be queued for another turn. */
   private enqueue(c: MockChat, botId: string): void {
-    if (!c.pending.includes(botId)) c.pending.push(botId);
+    if (c.pending.includes(botId)) return;
+    this.rt(c.id).stuck.delete(botId);
+    c.pending.push(botId);
   }
 
   private send(c: MockChat, text: string, images: string[]): ChatDetail {
@@ -660,7 +669,10 @@ export class MockChats {
     const said = c.messages[c.messages.length - 1];
     if (said && images.length > 0) said.images = images;
     Object.assign(rt, { paused: false, autoReplies: 0, failed: false });
-    next.forEach((id) => this.enqueue(c, id));
+    next.forEach((id) => {
+      rt.stuck.delete(id);
+      this.enqueue(c, id);
+    });
     this.run(c);
     this.host.changed(c.id);
     return this.detail(c);
@@ -694,7 +706,8 @@ export class MockChats {
     const rt = this.rt(c.id);
     this.startTasks(c, rt);
     for (const id of [...c.pending]) {
-      if (rt.paused || rt.turns.has(id) || (c.kind === 'direct' && rt.turns.size > 0)) continue;
+      if (rt.paused || rt.stuck.has(id) || rt.turns.has(id)) continue;
+      if (c.kind === 'direct' && rt.turns.size > 0) continue;
       c.pending = c.pending.filter((p) => p !== id);
       this.start(c, rt, id);
     }
@@ -895,6 +908,7 @@ export class MockChats {
         this.push(c, 'user', null, `@${bot.name} Task ${task.id}: ${text}`);
         Object.assign(rt, { paused: false, autoReplies: 0, failed: false });
         rt.taskOf.set(bot.id, task.id);
+        rt.stuck.delete(bot.id);
         this.enqueue(c, bot.id);
         this.run(c);
         break;
@@ -982,7 +996,8 @@ export class MockChats {
     const asked = this.asked(c);
     if (/\bfail\b/i.test(asked) && !rt.failed) {
       rt.failed = true;
-      rt.paused = true;
+      // The others go on.
+      rt.stuck.add(bot.id);
       c.pending = [bot.id, ...c.pending.filter((p) => p !== bot.id)];
       if (made.taskId !== undefined) rt.taskOf.set(botId, made.taskId);
       this.push(

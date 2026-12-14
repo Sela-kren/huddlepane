@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::chat::{BotModel, BotRunner, BotStep, BotTurn, LiveTurn, Reply, TurnError, TurnHost};
 use super::chat_context;
 use super::chat_models;
-use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS};
+use super::chat_process::{self, Follow, MAX_STEPS, MAX_TARGET_CHARS, QuietLimits};
 use super::profile::AgentKind;
 use super::runner::CommandRunner;
 
@@ -314,9 +314,9 @@ impl BotRunner for CodexBotRunner {
                 .map_err(|e| TurnError::Failed(format!("The bot's instructions are gone: {e}.")))?;
             format!("{system}\n{}", turn.prompt)
         };
-        let timeout = chat_process::turn_timeout(turn);
+        let limits = QuietLimits::of(turn);
         let (stream, stderr) =
-            chat_process::talk::<Stream>(cmd, turn, &prompt, false, timeout, cancel, host)?;
+            chat_process::talk::<Stream>(cmd, turn, &prompt, false, limits, cancel, host)?;
         let mut reply = outcome(stream, &stderr, &turn.profile.name)?;
         // What it prints is the sum of all its calls, not what it remembers.
         let session = reply.session_id.as_ref().unwrap_or(&turn.session_id);

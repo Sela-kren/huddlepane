@@ -1585,6 +1585,37 @@ fn an_error_pauses_and_continue_retries() {
 }
 
 #[test]
+fn an_error_of_one_bot_does_not_hold_up_the_others() {
+    let f = Fixture::new();
+    let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer, &f.tester]);
+    f.script
+        .push("Coder", &[Step::Fail("empty"), Step::Say("here it is")]);
+    f.script
+        .push("Reviewer", &[Step::Hold("@Tester @Coder your turn")]);
+    f.svc.chat_send(&id, "@Coder @Reviewer go", &[]).unwrap();
+    f.wait("the error", || {
+        f.svc.chat_get(&id).unwrap().messages.len() == 2
+    });
+    f.script.release.store(true, Ordering::SeqCst);
+    // The next one starts by itself, and the bot that failed is not asked
+    // again and again.
+    let d = f.settled(&id);
+    let mut spoke = f.script.speakers();
+    spoke.sort();
+    assert_eq!(spoke, ["Coder", "Reviewer", "Tester"]);
+    assert_eq!(lines(&d).last().unwrap(), "Tester: ok");
+    assert_eq!(d.summary.state, ChatState::Paused);
+    assert_eq!(d.summary.queued_bot_ids, std::slice::from_ref(&f.coder.id));
+
+    // A message for another bot, then one for the one that failed.
+    f.send(&id, "@Tester and you?");
+    f.script.push("Coder", &[Step::Say("later")]);
+    let d = f.send(&id, "@Coder now you");
+    assert_eq!(lines(&d).last().unwrap(), "Coder: here it is");
+    assert_eq!(d.summary.state, ChatState::Idle);
+}
+
+#[test]
 fn a_bot_that_failed_can_try_again_while_others_work() {
     let f = Fixture::new();
     let id = f.chat(ChatKind::Group, &[&f.coder, &f.reviewer]);

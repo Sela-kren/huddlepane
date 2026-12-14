@@ -1030,6 +1030,9 @@ struct ChatRec {
     /// At most one per bot.
     running: Vec<Run>,
     paused: bool,
+    /// Bots in the queue whose last turn failed. They wait for the user, while
+    /// the others go on.
+    failed: Vec<String>,
     auto_replies: usize,
 }
 
@@ -1041,6 +1044,7 @@ impl ChatRec {
             always: Vec::new(),
             running: Vec::new(),
             paused,
+            failed: Vec::new(),
             auto_replies: 0,
         }
     }
@@ -1065,7 +1069,9 @@ impl ChatRec {
     fn state(&self) -> ChatState {
         if self.working() {
             ChatState::Working
-        } else if self.paused && !self.file.pending.is_empty() {
+        } else if !self.file.pending.is_empty()
+            && (self.paused || self.file.pending.iter().all(|p| self.failed.contains(p)))
+        {
             ChatState::Paused
         } else {
             ChatState::Idle
@@ -1075,8 +1081,14 @@ impl ChatRec {
     /// Queue a bot, once. One that is writing may be queued for another turn.
     fn enqueue(&mut self, bot_id: &str) {
         if !self.file.pending.iter().any(|p| p == bot_id) {
+            self.forgive(bot_id);
             self.file.pending.push(bot_id.to_string());
         }
+    }
+
+    /// Let a bot that failed try again when it is its turn.
+    fn forgive(&mut self, bot_id: &str) {
+        self.failed.retain(|b| b != bot_id);
     }
 
     /// Take the next bot that may start now off the queue.
@@ -1089,7 +1101,9 @@ impl ChatRec {
         if self.paused || now >= limit || self.auto_replies + now >= MAX_AUTO_REPLIES {
             return None;
         }
-        let free = |id: &String| !self.running.iter().any(|r| r.bot_id == *id);
+        let free = |id: &String| {
+            !self.failed.contains(id) && !self.running.iter().any(|r| r.bot_id == *id)
+        };
         let i = self.file.pending.iter().position(free)?;
         Some(self.file.pending.remove(i))
     }
@@ -1948,7 +1962,10 @@ impl ChatService {
         });
         rec.paused = false;
         rec.auto_replies = 0;
-        next.iter().for_each(|b| rec.enqueue(b));
+        for bot in &next {
+            rec.forgive(bot);
+            rec.enqueue(bot);
+        }
         self.save_chat(&rec.to_save())?;
         self.start_due(&mut st, id);
         let detail = st.chat(id)?.detail();
@@ -2185,6 +2202,7 @@ impl ChatService {
             rec.enqueue(bot);
         }
         if start && !wake.is_empty() {
+            wake.iter().for_each(|b| rec.forgive(b));
             rec.paused = false;
             rec.auto_replies = 0;
         }
@@ -2232,6 +2250,11 @@ impl ChatService {
     /// Let a paused chat go on (also: retry after an error).
     pub fn chat_continue(&self, id: &str) -> AppResult<()> {
         let mut st = self.lock();
+        st.chat(id)?.failed.clear();
+        self.go_on(st, id)
+    }
+
+    fn go_on(&self, mut st: MutexGuard<'_, State>, id: &str) -> AppResult<()> {
         let rec = st.chat(id)?;
         rec.paused = false;
         rec.auto_replies = 0;
@@ -2242,6 +2265,7 @@ impl ChatService {
     }
 
     /// Let a bot that failed answer again, also while others are working.
+    /// Others that failed keep waiting.
     pub fn chat_retry(&self, id: &str, bot_id: &str) -> AppResult<()> {
         let mut st = self.lock();
         let rec = st.chat(id)?;
@@ -2254,8 +2278,8 @@ impl ChatService {
         if !rec.running.iter().any(|r| r.bot_id == bot_id) {
             rec.requeue(bot_id);
         }
-        drop(st);
-        self.chat_continue(id)
+        rec.forgive(bot_id);
+        self.go_on(st, id)
     }
 
     /// Stop every bot (the app is closing). Waits up to two seconds for them.
@@ -2577,8 +2601,9 @@ impl ChatService {
             }
         };
         if let Some(text) = failure {
+            // Only this bot waits for the user.
             rec.requeue(&bot.id);
-            rec.paused = true;
+            rec.failed.push(bot.id.clone());
             rec.file
                 .messages
                 .push(message(MessageKind::Error, Some(bot), text));

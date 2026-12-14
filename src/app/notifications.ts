@@ -112,6 +112,11 @@ export function startNotifications(): () => void {
         if (old?.asks.length === 0 && c.asks.length > 0) {
           void notifyChat(c.id, c.name, 'input', 'A bot asks you for permission.');
         }
+        // The others go on, so this is not the end of the work.
+        const last = c.lastMessage;
+        if (c.state === 'working' && last?.kind === 'error' && old?.lastMessage?.id !== last.id) {
+          void notifyChat(c.id, c.name, 'input', 'A bot could not answer.');
+        }
         const before = old?.state;
         if (before !== 'working' || c.state === 'working') continue;
         void notifyChat(c.id, c.name, c.state === 'paused' ? 'input' : 'finished');
